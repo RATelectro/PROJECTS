@@ -1,5 +1,8 @@
 #include "SerialCli.h"
 #include "Keyboard.h"
+#include "src/display/Ssd1306.h"
+#include "src/hw/IoScheduler.h"
+#include "src/led/Palettes.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,12 +113,24 @@ bool parseEffect(const char *text, LedEffect &effect) {
 
 bool parseKeypress(const char *text, KeypressAnimation &animation) {
   if (text == nullptr) return false;
-  if (strcasecmp(text, "OFF") == 0 || strcasecmp(text, "NONE") == 0) animation = KEYPRESS_NONE;
-  else if (strcasecmp(text, "PULSE") == 0) animation = KEYPRESS_PULSE;
-  else if (strcasecmp(text, "SPARKLE") == 0) animation = KEYPRESS_SPARKLE;
-  else if (strcasecmp(text, "RIPPLE") == 0) animation = KEYPRESS_RIPPLE;
-  else return false;
-  return true;
+  if (strcasecmp(text, "NONE") == 0) {
+    animation = KEYPRESS_NONE;
+    return true;
+  }
+  for (uint8_t i = 0; i <= KEYPRESS_LAST; ++i) {
+    if (strcasecmp(text, KEYPRESS_NAMES[i]) == 0) {
+      animation = static_cast<KeypressAnimation>(i);
+      return true;
+    }
+  }
+  // Numeric form: LED KEYPRESS 7
+  char *end = nullptr;
+  const long value = strtol(text, &end, 10);
+  if (end != text && *end == '\0' && value >= 0 && value <= KEYPRESS_LAST) {
+    animation = static_cast<KeypressAnimation>(value);
+    return true;
+  }
+  return false;
 }
 
 bool parseSleep(const char *text, SleepAnimation &animation) {
@@ -139,15 +154,21 @@ void printHelp() {
   Serial.println("SET LAYER_COUNT <1..8> | SET LAYER_NAME <layer> <name>");
   Serial.println("GET HOLD | SET HOLD <ms> | GET DIRTY | GET STATE");
   Serial.println("LED STATUS|ENABLE|BRIGHTNESS|COLOR|EFFECT|KEYPRESS|SLEEP|SLEEP_TIMEOUT|BLE|SET|CLEAR|HELLO");
-  Serial.println("LED SPEED <EFFECT|KEYPRESS|SLEEP> <1..255> | LED MIX <0..4>");
+  Serial.println("LED SPEED <EFFECT|KEYPRESS|SLEEP> <1..255> | LED MIX <0..9>");
+  Serial.println("LED RATE <100|50> | LED DITHER <0|1> | LED DITHERBITS <0=auto|1..4> | LED DITHERMIN <0..8>");
+  Serial.println("LED CLOCK <GRID|MAX> | LED JITTER <0|1>");
+  Serial.println("LED KPCOLOR <BASE|FIXED [r g b]|RANDOM|CYCLE [step]>");
   Serial.println("LED BACKLIGHT <0..255> [r g b] | LED LAYERFLASH <ON|OFF> [r g b] [r g b] [fadeMs]");
   Serial.println("LED LAYER <layer> [BRIGHT|EFFECT|COLOR] ... | GET LEDLAYER <layer>");
   Serial.println("GET GLOBAL | SET GLOBAL <field> <value>");
   Serial.println("GET PALETTE <0..15> | SET PALETTE <idx> <stop> <r> <g> <b>");
+  Serial.println("GET SWATCH <0..7> | SET SWATCH <idx> NAME <name> | SET SWATCH <idx> COLORS <hex*count> | SWATCH RESET");
+  Serial.println("GET UI | SET UI <SEL_MIN|SEL_MAX|SEL_MS|NAV_BRIGHT|NAV_HUE|NAV_MS|NAV_EVERY> <value>");
   Serial.println("PRESET SAVE <1..6> | PRESET LOAD <n> | PRESET LIST");
   Serial.println("MULTIKEY STATUS|PUSH | MULTIKEY SLOT SAVE <n>|LOAD <n>");
   Serial.println("MENU OPEN | MENU CLOSE | GAME LIST | GAME START <n> | GAME STOP");
   Serial.println("BLE STATUS | EVENTS ON|OFF | GET EVENTS");
+  Serial.println("RT STATUS | RT RESET");
   Serial.println("END HELP");
 }
 
@@ -307,6 +328,30 @@ void SerialCli::processLine(const char *line) {
                     g.oledNavKeys[0], g.oledNavKeys[1], g.oledNavKeys[2],
                     g.oledNavKeys[3], g.oledNavKeys[4],
                     g.bootMenuEnabled, g.bootMenuTimeMs, g.menuNavBrightness);
+      return;
+    }
+    if (strcasecmp(what, "SWATCH") == 0) {
+      uint32_t index;
+      if (!rangedNumber(next(), 0, SWATCH_PALETTES - 1, index)) {
+        Serial.println("ERR GET SWATCH invalid_index");
+        return;
+      }
+      const SwatchPalette &p = _keyboard.swatches().palette[index];
+      char name[SWATCH_NAME_LENGTH + 1] = {};
+      memcpy(name, p.name, SWATCH_NAME_LENGTH);
+      Serial.printf("OK SWATCH index=%lu count=%u name=%s colors=", static_cast<unsigned long>(index),
+                    p.count, name[0] ? name : "-");
+      for (uint8_t i = 0; i < p.count && i < SWATCH_COLORS; ++i) {
+        Serial.printf("%02X%02X%02X", p.color[i][0], p.color[i][1], p.color[i][2]);
+      }
+      Serial.println();
+      return;
+    }
+    if (strcasecmp(what, "UI") == 0) {
+      const UiSettings &u = _keyboard.ui();
+      Serial.printf("OK UI sel_min=%u sel_max=%u sel_ms=%u nav_bright=%u nav_hue=%u nav_ms=%u nav_every=%u\n",
+                    u.selSweepMin, u.selSweepMax, u.selSweepMs, u.navPulseBright, u.navPulseHue,
+                    u.navPulseMs, u.navPulseEveryMs);
       return;
     }
     if (strcasecmp(what, "PALETTE") == 0) {
@@ -504,6 +549,84 @@ void SerialCli::processLine(const char *line) {
       Serial.println("OK SET GLOBAL");
       return;
     }
+    if (strcasecmp(what, "SWATCH") == 0) {
+      uint32_t index;
+      if (!rangedNumber(next(), 0, SWATCH_PALETTES - 1, index)) {
+        Serial.println("ERR SET SWATCH invalid_index");
+        return;
+      }
+      SwatchPalette &p = _keyboard.swatches().palette[index];
+      const char *field = next();
+      const char *value = next();
+      if (field == nullptr || value == nullptr) {
+        Serial.println("ERR SET SWATCH missing_argument");
+        return;
+      }
+      if (strcasecmp(field, "NAME") == 0) {
+        memset(p.name, 0, sizeof(p.name));
+        for (uint8_t i = 0; i < SWATCH_NAME_LENGTH - 1 && value[i] != '\0'; ++i) {
+          const char ch = value[i];
+          p.name[i] = (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - 32)
+                    : (ch >= 32 && ch <= 126) ? ch : '_';
+        }
+      } else if (strcasecmp(field, "COLORS") == 0) {
+        // Hex string, 6 digits per colour, picture key order.
+        const size_t length = strlen(value);
+        if (length % 6 != 0 || length / 6 > SWATCH_COLORS) {
+          Serial.println("ERR SET SWATCH invalid_colors");
+          return;
+        }
+        uint8_t parsed[SWATCH_COLORS][3] = {};
+        for (size_t i = 0; i < length / 6; ++i) {
+          for (uint8_t c = 0; c < 3; ++c) {
+            char hex[3] = { value[i * 6 + c * 2], value[i * 6 + c * 2 + 1], '\0' };
+            char *end = nullptr;
+            const long v = strtol(hex, &end, 16);
+            if (end == nullptr || *end != '\0') {
+              Serial.println("ERR SET SWATCH invalid_colors");
+              return;
+            }
+            parsed[i][c] = static_cast<uint8_t>(v);
+          }
+        }
+        memset(p.color, 0, sizeof(p.color));
+        memcpy(p.color, parsed, sizeof(parsed));
+        p.count = static_cast<uint8_t>(length / 6);
+      } else {
+        Serial.println("ERR SET SWATCH unknown_field");
+        return;
+      }
+      if (!_keyboard.saveSwatches()) {
+        Serial.println("ERR SET SWATCH save_failed");
+        return;
+      }
+      Serial.println("OK SET SWATCH");
+      return;
+    }
+    if (strcasecmp(what, "UI") == 0) {
+      const char *field = next();
+      uint32_t value;
+      if (field == nullptr || !rangedNumber(next(), 0, 60000, value)) {
+        Serial.println("ERR SET UI invalid_value");
+        return;
+      }
+      UiSettings &u = _keyboard.ui();
+      const uint8_t v8 = value > 255 ? 255 : static_cast<uint8_t>(value);
+      if (strcasecmp(field, "SEL_MIN") == 0) u.selSweepMin = v8;
+      else if (strcasecmp(field, "SEL_MAX") == 0) u.selSweepMax = v8;
+      else if (strcasecmp(field, "SEL_MS") == 0) u.selSweepMs = static_cast<uint16_t>(value < 100 ? 100 : value);
+      else if (strcasecmp(field, "NAV_BRIGHT") == 0) u.navPulseBright = v8;
+      else if (strcasecmp(field, "NAV_HUE") == 0) u.navPulseHue = v8;
+      else if (strcasecmp(field, "NAV_MS") == 0) u.navPulseMs = static_cast<uint16_t>(value);
+      else if (strcasecmp(field, "NAV_EVERY") == 0) u.navPulseEveryMs = static_cast<uint16_t>(value < 200 ? 200 : value);
+      else {
+        Serial.println("ERR SET UI unknown_field");
+        return;
+      }
+      _keyboard.saveUi();
+      Serial.println("OK SET UI");
+      return;
+    }
     if (strcasecmp(what, "PALETTE") == 0) {
       uint32_t index, stop, r, gch, b;
       if (!rangedNumber(next(), 0, NUM_PALETTES - 1, index) ||
@@ -602,7 +725,7 @@ void SerialCli::processLine(const char *line) {
     LedController &led = _keyboard.led();
     if (strcasecmp(what, "STATUS") == 0) {
       const LedGlobalSettings s = led.captureSettings();
-      Serial.printf("OK LED enabled=%u brightness=%u effect=%u fx_speed=%u color=0x%02X%02X%02X keypress=%u kp_speed=%u sleep=%u sleep_speed=%u sleep_timeout=%lu sleeping=%u ble_indicators=%u mix=%u backlight=%u#%02X%02X%02X flash=%u next=%02X%02X%02X prev=%02X%02X%02X fade=%u\n",
+      Serial.printf("OK LED enabled=%u brightness=%u effect=%u fx_speed=%u color=0x%02X%02X%02X keypress=%u kp_speed=%u sleep=%u sleep_speed=%u sleep_timeout=%lu sleeping=%u ble_indicators=%u mix=%u backlight=%u#%02X%02X%02X flash=%u next=%02X%02X%02X prev=%02X%02X%02X fade=%u rate=%u dither=%u dither_bits=%u dither_min=%u clock=%s jitter=%u bits_now=%u subframes=%u",
                     s.enabled, s.brightness, s.effect, s.effectSpeed,
                     s.colorR, s.colorG, s.colorB, s.keypressAnimation, s.keypressSpeed,
                     s.sleepAnimation, s.sleepSpeed,
@@ -611,7 +734,110 @@ void SerialCli::processLine(const char *line) {
                     s.backlightR, s.backlightG, s.backlightB, s.layerFlashEnabled,
                     s.nextLayerColorR, s.nextLayerColorG, s.nextLayerColorB,
                     s.prevLayerColorR, s.prevLayerColorG, s.prevLayerColorB,
-                    s.layerFlashFadeMs);
+                    s.layerFlashFadeMs, led.outputRate(), led.outputDither() ? 1 : 0,
+                    led.outputSettings().ditherBits, led.outputSettings().ditherMin,
+                    led.outputSettings().clock == LED_CLOCK_MAX ? "MAX" : "GRID",
+                    led.outputSettings().jitter, led.output().activeBits(),
+                    led.output().subframesPerFrame());
+      static const char *KP_MODES[] = { "BASE", "FIXED", "RANDOM", "CYCLE" };
+      const KeypressColorSettings &kp = led.keypressColor();
+      Serial.printf(" kp_color=%s kp_rgb=%02X%02X%02X kp_step=%u\n",
+                    KP_MODES[kp.mode <= KP_COLOR_LAST ? kp.mode : 0], kp.r, kp.g, kp.b, kp.hueStep);
+      return;
+    }
+    if (strcasecmp(what, "KPCOLOR") == 0) {
+      const char *mode = next();
+      KeypressColorSettings kp = led.keypressColor();
+      if (mode == nullptr) {
+        Serial.println("ERR LED KPCOLOR missing_argument");
+        return;
+      }
+      if (strcasecmp(mode, "BASE") == 0) {
+        kp.mode = KP_COLOR_BASE;
+      } else if (strcasecmp(mode, "RANDOM") == 0) {
+        kp.mode = KP_COLOR_RANDOM;
+      } else if (strcasecmp(mode, "FIXED") == 0) {
+        kp.mode = KP_COLOR_FIXED;
+        uint32_t r, g, b;
+        const char *rs = next();
+        if (rs != nullptr) {
+          if (!rangedNumber(rs, 0, 255, r) || !rangedNumber(next(), 0, 255, g) || !rangedNumber(next(), 0, 255, b)) {
+            Serial.println("ERR LED KPCOLOR invalid_color");
+            return;
+          }
+          kp.r = static_cast<uint8_t>(r); kp.g = static_cast<uint8_t>(g); kp.b = static_cast<uint8_t>(b);
+        }
+      } else if (strcasecmp(mode, "CYCLE") == 0) {
+        kp.mode = KP_COLOR_CYCLE;
+        uint32_t step;
+        const char *ss = next();
+        if (ss != nullptr) {
+          if (!rangedNumber(ss, 1, 255, step)) {
+            Serial.println("ERR LED KPCOLOR invalid_step");
+            return;
+          }
+          kp.hueStep = static_cast<uint8_t>(step);
+        }
+      } else {
+        Serial.println("ERR LED KPCOLOR invalid_mode");
+        return;
+      }
+      _keyboard.setKeypressColor(kp);
+      Serial.printf("OK LED KPCOLOR %s\n", mode);
+      return;
+    }
+    if (strcasecmp(what, "RATE") == 0) {
+      uint32_t rate;
+      if (!rangedNumber(next(), 50, 100, rate) || (rate != 50 && rate != 100)) {
+        Serial.println("ERR LED RATE invalid_value");
+        return;
+      }
+      LedOutputSettings o = led.outputSettings();
+      o.rate = static_cast<uint8_t>(rate);
+      _keyboard.setLedOutput(o);
+      Serial.printf("OK LED RATE %lu\n", static_cast<unsigned long>(rate));
+      return;
+    }
+    if (strcasecmp(what, "DITHER") == 0) {
+      uint32_t on;
+      if (!rangedNumber(next(), 0, 1, on)) {
+        Serial.println("ERR LED DITHER invalid_value");
+        return;
+      }
+      LedOutputSettings o = led.outputSettings();
+      o.dither = on ? 1 : 0;
+      _keyboard.setLedOutput(o);
+      Serial.printf("OK LED DITHER %lu\n", static_cast<unsigned long>(on));
+      return;
+    }
+    if (strcasecmp(what, "DITHERBITS") == 0 || strcasecmp(what, "DITHERMIN") == 0 ||
+        strcasecmp(what, "JITTER") == 0) {
+      const bool bitsField = strcasecmp(what, "DITHERBITS") == 0;
+      const bool minField = strcasecmp(what, "DITHERMIN") == 0;
+      uint32_t value;
+      if (!rangedNumber(next(), 0, bitsField ? 4 : minField ? 8 : 1, value)) {
+        Serial.printf("ERR LED %s invalid_value\n", what);
+        return;
+      }
+      LedOutputSettings o = led.outputSettings();
+      if (bitsField) o.ditherBits = static_cast<uint8_t>(value);
+      else if (minField) o.ditherMin = static_cast<uint8_t>(value);
+      else o.jitter = static_cast<uint8_t>(value);
+      _keyboard.setLedOutput(o);
+      Serial.printf("OK LED %s %lu\n", what, static_cast<unsigned long>(value));
+      return;
+    }
+    if (strcasecmp(what, "CLOCK") == 0) {
+      const char *mode = next();
+      LedOutputSettings o = led.outputSettings();
+      if (mode != nullptr && strcasecmp(mode, "MAX") == 0) o.clock = LED_CLOCK_MAX;
+      else if (mode != nullptr && (strcasecmp(mode, "GRID") == 0 || strcmp(mode, "400") == 0)) o.clock = LED_CLOCK_GRID;
+      else {
+        Serial.println("ERR LED CLOCK invalid_value");
+        return;
+      }
+      _keyboard.setLedOutput(o);
+      Serial.printf("OK LED CLOCK %s\n", o.clock == LED_CLOCK_MAX ? "MAX" : "GRID");
       return;
     }
     if (strcasecmp(what, "SPEED") == 0) {
@@ -633,7 +859,7 @@ void SerialCli::processLine(const char *line) {
     }
     if (strcasecmp(what, "MIX") == 0) {
       uint32_t mode;
-      if (!rangedNumber(next(), 0, 4, mode)) {
+      if (!rangedNumber(next(), 0, MIX_MODE_LAST, mode)) {
         Serial.println("ERR LED MIX invalid_value");
         return;
       }
@@ -807,6 +1033,44 @@ void SerialCli::processLine(const char *line) {
       return;
     }
     Serial.printf("OK LED %s\n", what);
+    return;
+  }
+
+  if (strcasecmp(command, "SWATCH") == 0) {
+    const char *what = next();
+    if (what != nullptr && strcasecmp(what, "RESET") == 0) {
+      initDefaultSwatches(_keyboard.swatches());
+      _keyboard.saveSwatches();
+      Serial.println("OK SWATCH RESET");
+      return;
+    }
+    Serial.println("ERR SWATCH unknown_argument");
+    return;
+  }
+
+  if (strcasecmp(command, "RT") == 0) {
+    // Real-time I/O scheduler diagnostics (scan slots, I2C windows, LED clock).
+    const char *what = next();
+    if (what != nullptr && strcasecmp(what, "RESET") == 0) {
+      IoSched.resetStats();
+      Serial.println("OK RT RESET");
+      return;
+    }
+    const IoStats s = IoSched.stats();
+    const LedOutput &out = _keyboard.led().output();
+    Serial.printf("OK RT slots=%lu scan_us=%lu scan_us_max=%lu scan_delays=%lu overruns=%lu "
+                  "sample_drops=%lu i2c_txn=%lu i2c_bytes=%lu i2c_err=%lu i2c_abort=%lu "
+                  "bus_recover=%lu byte_ns=%lu led_ticks=%lu led_subframes=%lu led_xfers=%lu "
+                  "wd_kicks=%lu oled=%s\n",
+                  static_cast<unsigned long>(s.slots), static_cast<unsigned long>(s.scanUsLast),
+                  static_cast<unsigned long>(s.scanUsMax), static_cast<unsigned long>(s.scanDelays),
+                  static_cast<unsigned long>(s.slotOverruns), static_cast<unsigned long>(s.sampleDrops),
+                  static_cast<unsigned long>(s.i2cTransactions), static_cast<unsigned long>(s.i2cBytes),
+                  static_cast<unsigned long>(s.i2cErrors), static_cast<unsigned long>(s.i2cAborts),
+                  static_cast<unsigned long>(s.busRecoveries), static_cast<unsigned long>(IoSched.byteTimeNs()),
+                  static_cast<unsigned long>(s.ledTicks), static_cast<unsigned long>(out.subframes()),
+                  static_cast<unsigned long>(out.transfers()), static_cast<unsigned long>(s.watchdogKicks),
+                  Display.online() ? "online" : "offline");
     return;
   }
 

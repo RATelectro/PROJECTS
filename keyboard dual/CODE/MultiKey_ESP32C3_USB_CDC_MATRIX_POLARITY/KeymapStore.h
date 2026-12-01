@@ -34,6 +34,14 @@ public:
   // keymap slots so the two can evolve (and be reset) independently.
   bool saveLed(const LedGlobalSettings &settings);
   bool loadLed(LedGlobalSettings &out);
+  bool saveLedOutput(const LedOutputSettings &settings);
+  bool loadLedOutput(LedOutputSettings &out);
+  bool saveSwatches(const SwatchSet &set);
+  bool loadSwatches(SwatchSet &out);
+  bool saveUi(const UiSettings &settings);
+  bool loadUi(UiSettings &out);
+  bool saveKeypressColor(const KeypressColorSettings &settings);
+  bool loadKeypressColor(KeypressColorSettings &out);
 
   // Device-wide global settings (rollover, USB/BT mode, multikey, OLED...).
   bool saveGlobal(const GlobalSettings &settings);
@@ -50,12 +58,14 @@ public:
 
 private:
   bool readSlot(uint8_t slot, KeymapData &out);
+  bool newestGeneration(uint32_t &generation);
   bool valid(const KeymapData &data) const;
   uint32_t checksum(const KeymapData &data) const;
   bool upgradeV2(KeymapData &data) const;
 
   static constexpr uint32_t LED_MAGIC = 0x4D4B4C32UL;  // "MKL2"
   static constexpr uint16_t LED_VERSION = 2;
+  static constexpr uint32_t LED_OUT_MAGIC = 0x4D4B4F31UL; // "MKO1"
   static constexpr uint32_t GLOBAL_MAGIC = 0x4D4B4731UL;  // "MKG1"
   // v2: nav-key defaults were remapped to the physical key notation and the
   // menu nav brightness default rose 30 -> 128; v1 blobs are discarded.
@@ -68,4 +78,12 @@ private:
 
   Preferences _preferences;
   int8_t _activeSlot = -1;
+
+  // Scratch copies of the ~2 KB keymap blob. They used to be locals: a
+  // saveLayer() from inside the on-device menu nested three of them on the
+  // 8 KB loop stack and overflowed it (freeze + reboot when assigning a key).
+  KeymapData _candidate = {}; // load(): slot being examined
+  KeymapData _verify = {};    // save(): read-back check
+  KeymapData _stored = {};    // saveLayer(): stored copy being patched
+  KeymapData _migrate = {};   // readSlot(): v2 -> v3 upgrade being written
 };

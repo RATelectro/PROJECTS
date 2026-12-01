@@ -14,6 +14,11 @@ class Game;
 // On-device menu application: boot chooser, configuration menus, key editor,
 // colour picker and the games launcher. While active() is true the keyboard
 // suppresses HID output and routes keys to the UI.
+//
+// Uniform controls:
+//   LEFT  back / leave          RIGHT  open submenu (option while editing)
+//   UP/DN move (hold = faster)  ENTER  edit / run / save
+// The bottom (yellow) band always shows the nav hints for the current screen.
 class MenuApp {
 public:
     void begin(MultiKey &keyboard);
@@ -65,6 +70,7 @@ public:
         SCR_NAVKEYS,
         SCR_GAMES,
         SCR_CONFIRM,
+        SCR_PICKER_FX,
     };
 
     struct Screen {
@@ -75,110 +81,151 @@ public:
     };
 
 private:
-    // --- helpers -----------------------------------------------------------
+    // --- input / LEDs -------------------------------------------------------
     MenuInput readInput(uint32_t nowMs);
-    void setOverlay(uint32_t nowMs); // nav-key LED overlay
+    void syncNavKeys();               // effective nav keys = globals (unless relocated)
+    bool isNavKey(uint8_t key) const;
+    void setNavOverlay(uint32_t nowMs, bool pulse); // drawn last: on top of everything
+    void consumeNavKeys();            // held nav keys act again only after release
+    void toast(const char *text);     // short feedback in the hint bar
+    bool toastActive(uint32_t nowMs) const;
+    enum ConfirmAction : uint8_t { CONFIRM_NONE = 0, CONFIRM_REMOVE_LAYER, CONFIRM_PRESET_SAVE, CONFIRM_PRESET_LOAD };
+    void askConfirm(uint8_t action, int16_t param, const char *question);
+
+    // --- screen stack ----------------------------------------------------------
     void pushScreen(ScreenId id, int16_t param = 0, int16_t param2 = 0);
-    void replaceScreen(ScreenId id, int16_t param = 0, int16_t param2 = 0);
     void popScreen();
-    void startTransition(bool forward);
+    void popToScreen(ScreenId id);    // back to the topmost screen with this id
     void drawFrame(Ssd1306 &display, int16_t xOff, uint32_t nowMs);
     void drawScreen(Screen &screen, Ssd1306 &display, int16_t xOff, uint32_t nowMs);
+    void drawTransition(Ssd1306 &display, uint32_t nowMs);
 
-    // --- screen handlers ---------------------------------------------------
+    // --- list screens ----------------------------------------------------------
     void handleScreen(const MenuInput &in, uint32_t nowMs);
     void buildList(Screen &screen, MenuList &list);
     int8_t handleList(Screen &screen, const MenuInput &in, MenuList &list);
-    const char *confirmText() const;
+    void drawListHints(Ssd1306 &display, int16_t xOff, const MenuList &list) const;
 
-    // --- specific screens --------------------------------------------------
-    void drawKeyGrid(Ssd1306 &display, int16_t xOff, uint8_t layer);
-    void drawColorPicker(Ssd1306 &display, int16_t xOff, uint32_t nowMs);
-    void handleColorPicker(const MenuInput &in, uint32_t nowMs);
-    void drawValueEdit(Ssd1306 &display, int16_t xOff);
-    void handleValueEdit(const MenuInput &in);
-    void drawBootChooser(Ssd1306 &display, uint32_t nowMs);
-    void handleBootChooser(const MenuInput &in, uint32_t nowMs);
-    void applyPickedColor();
+    // --- key editor ------------------------------------------------------------
+    void drawKeyGrid(Ssd1306 &display, int16_t xOff, const Screen &screen, uint32_t nowMs);
+    void handleKeyGrid(Screen &screen, const MenuInput &in);
+    void keyLabel(const KeyAction &action, char *out, uint8_t maxChars) const;
+    void fillCharGrid();
+    void drawCharGrid(Ssd1306 &display, int16_t xOff, uint32_t nowMs);
+    void handleCharGrid(Screen &screen, const MenuInput &in);
 
-    MultiKey *_kbd = nullptr;
-    State _state = STATE_IDLE;
-    Screen _stack[8];
-    uint8_t _depth = 0;
-    uint32_t _stateEnteredMs = 0;
-    uint32_t _lastActivityMs = 0;
-
-    // Transition (slide) animation.
-    bool _transitionForward = true;
-    uint32_t _transitionStartedMs = 0;
-    Screen _transitionTarget;
-
-    // Value editor.
+    // --- value editor ----------------------------------------------------------
     enum ValueTarget : uint8_t {
         VT_NONE = 0, VT_BRIGHTNESS, VT_FX_SPEED, VT_KEYPRESS_SPEED, VT_SLEEP_TIMEOUT,
         VT_HOLD, VT_FLASH_FADE, VT_BACKLIGHT, VT_LAYER_BRIGHT, VT_EFFECT,
         VT_KEYPRESS_ANIM, VT_SLEEP_ANIM, VT_MIX, VT_USB_MODE, VT_BT_MODE, VT_TXPOWER,
         VT_ROLLOVER, VT_OLED_SLEEP, VT_BOOT_TIME, VT_NAV_BRIGHT, VT_MK_ID,
         VT_LAYER_EFFECT, VT_MK_ENABLE, VT_MK_SLAVE_SAVE, VT_BOOT_MENU_ENABLE,
-        VT_LED_ENABLE, VT_FLASH_ENABLE
+        VT_LED_ENABLE, VT_FLASH_ENABLE, VT_LED_RATE, VT_LED_DITHER,
+        VT_LED_DITHER_BITS, VT_LED_DITHER_MIN, VT_LED_CLOCK, VT_LED_JITTER,
+        VT_KP_COLOR_MODE, VT_KP_HUE_STEP,
+        VT_UI_SEL_MIN, VT_UI_SEL_MAX, VT_UI_SEL_MS, VT_UI_NAV_BRIGHT, VT_UI_NAV_HUE,
+        VT_UI_NAV_MS, VT_UI_NAV_EVERY,
     };
     void editValue(const char *title, uint16_t current, uint16_t min, uint16_t max,
                    uint16_t step, bool brightness, uint8_t target);
     void applyValue(uint16_t value);
+    const char *valueName(uint8_t target, uint16_t value) const;
+    void drawValueEdit(Ssd1306 &display, int16_t xOff);
+    void handleValueEdit(const MenuInput &in);
     const char *_valueTitle = nullptr;
     uint8_t _valueTarget = VT_NONE;
     uint16_t _valueMin = 0;
     uint16_t _valueMax = 255;
     uint16_t _valueStep = 1;
     uint16_t _valueWorking = 0;
-    bool _valueBrightness = false;      // enables the nonlinear brightness palette
+    uint16_t _valueMultiplier = 1;      // RIGHT option on plain values: x1 / x10 / x100
+    bool _valueBrightness = false;      // RIGHT option on brightness: gamma ranges
     uint8_t _valueBrightnessRange = 0;  // 0: direct, 1: 0-50, 2: 50-100, 3: 100-255
-    uint32_t _brightnessPaletteEnteredMs = 0;
 
-    // Colour picker.
+    // --- colour picker ---------------------------------------------------------
     enum ColorTarget : uint8_t {
         CT_NONE = 0, CT_BACKLIGHT, CT_FLASH_NEXT, CT_FLASH_PREV, CT_LAYER_COLOR,
-        CT_PERKEY, CT_PALETTE_STOP
+        CT_PERKEY, CT_PALETTE_STOP, CT_KEYPRESS
     };
-    void startColorPicker(uint8_t target, int16_t param, int16_t param2,
-                          CRGB initial, uint8_t previewKey);
-    void applyColor(CRGB color, uint8_t brightness);
+    enum PickType : uint8_t { PICK_FIXED = 0, PICK_GRADIENT = 1, PICK_HUE = 2, PICK_TYPES = 3 };
+    void startColorPicker(uint8_t target, int16_t param, int16_t param2, CRGB initial);
+    void endColorPicker(bool apply);
+    void applyColor(CRGB color);
+    uint8_t pickerPaletteCount(uint8_t type) const;
+    uint8_t pickerColorCount() const;
+    CRGB pickerColor(uint8_t pos) const;
+    const char *pickerPaletteName() const;
+    void pickerSelect(uint8_t pos);
+    void pickerUpdateColor();
+    void relocateNavForPicker();
+    void handleColorPicker(const MenuInput &in, uint32_t nowMs);
+    void drawColorPicker(Ssd1306 &display, int16_t xOff, uint32_t nowMs);
+    void renderPickerLeds(uint32_t nowMs);
     uint8_t _colorTarget = CT_NONE;
     int16_t _colorParam = 0;
     int16_t _colorParam2 = 0;
-    uint8_t _pickMode = 0;    // 0 palette, 1 hue, 2 R, 3 G, 4 B, 5 depth
-    uint8_t _pickPosition = 128;
-    uint8_t _pickPalette = 0;
-    CRGB _pickColor = CRGB::White;
-    uint8_t _pickBrightness = 255;
-    bool _pickPaletteMode = false; // inside palette mode (hold-to-exit)
-    uint32_t _pickHoldSinceMs = 0;
-    uint8_t _pickTargetKey = 0;    // key index to preview (255 = whole matrix)
+    uint8_t _pkType = PICK_FIXED;
+    uint8_t _pkPalette = 0;
+    uint8_t _pkSel = 0;           // selected colour position (picture order 0..34)
+    int16_t _pkMorph = 0;         // -1000..1000: blend toward the left/right neighbour
+    uint32_t _pkMorphShownMs = 0; // morph amount stays on screen for a while
+    uint32_t _pkLastMs = 0;
+    uint32_t _pkPaletteStepMs = 0;
+    CRGB _pkColor = CRGB::White;
+    bool _navRelocated = false;
 
-    // Confirm dialog.
-    void (*_confirmApply)(bool, void *) = nullptr;
-    void *_confirmContext = nullptr;
-    const char *_confirmMessage = nullptr;
+    // --- boot chooser ----------------------------------------------------------
+    void drawBootChooser(Ssd1306 &display, uint32_t nowMs);
+    void handleBootChooser(const MenuInput &in, uint32_t nowMs);
 
-    // Generic full-screen grid picker (character / layer grids).
-    struct Grid {
-        const char *labels[40];
-        uint8_t count = 0;
-        uint8_t cols = 6;
-        uint8_t cursor = 0;
-        uint8_t page = 0;
-    } _grid;
-    void drawGrid(Ssd1306 &display, int16_t xOff, const char *title);
-    int8_t handleGrid(const MenuInput &in);
+    MultiKey *_kbd = nullptr;
+    State _state = STATE_IDLE;
+    Screen _stack[10];
+    uint8_t _depth = 0;
+    uint32_t _stateEnteredMs = 0;
+    uint32_t _lastActivityMs = 0;
+
+    // Transition (icon splash + slide).
+    bool _transitionForward = true;
+    uint32_t _transitionStartedMs = 0;
+    Screen _transitionTarget;
+
+    // Effective nav keys (up, right, left, down, enter) and per-key press
+    // tracking for taps, long presses and auto-repeat.
+    uint8_t _nav[5] = {};
+    uint8_t _navPhys[5] = {};      // physical key captured at press time
+    bool _navDown[5] = {};
+    bool _navSuppressed[5] = {};   // held across a screen change: ignore until release
+    bool _navLongFired[5] = {};
+    uint32_t _navDownMs[5] = {};
+    uint32_t _navNextRepeatMs[5] = {};
+
+    // Grid pickers.
+    uint8_t _gridCursor = 0;       // key grid: matrix index, or 255 = EXIT cell
+    uint8_t _gridLastKey = 0;
+    uint8_t _charPage = 0;
+    uint8_t _charCursor = 0;       // cell on the page, or >= count: bottom-row button
+    uint8_t _charUsages[32] = {};
+    uint8_t _charCount = 0;
 
     // Key editor state.
     uint8_t _editLayer = 0;
     uint8_t _editKey = 0;
-    uint8_t _editCharPage = 0;
     uint8_t _editMods = 0;
+    uint8_t _editUsage = 0;
     uint8_t _editTargetLayer = 0;
-    bool _pickKeyForColor = false;
-    char _renameBuf[Config::LAYER_NAME_LENGTH] = {};
+
+    // Nav key binding (SCREEN > NAV KEYS): index waiting for a key, 255 = none.
+    uint8_t _navBindIndex = 255;
+    uint32_t _navBindStartedMs = 0;
+
+    // Confirm dialog and feedback messages.
+    uint8_t _confirmAction = CONFIRM_NONE;
+    int16_t _confirmParam = 0;
+    char _confirmTitle[22] = {};
+    char _toast[24] = {};
+    uint32_t _toastMs = 0;
 
     // Boot chooser / main-menu exit.
     uint32_t _bootFlashStartedMs = 0; // 0 = not flashing

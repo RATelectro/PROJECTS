@@ -51,6 +51,77 @@ constexpr BuiltinPalette BUILTINS[NUM_PALETTES] = {
 
 } // namespace
 
+namespace {
+
+struct SwatchRecipe {
+    const char *name;
+    uint8_t hueStart;   // first column hue
+    uint8_t hueSpan;    // hue range across the 7 columns (0 = single hue)
+    uint8_t sat[5];     // per row (picture rows top to bottom)
+    uint8_t val[5];
+};
+
+constexpr SwatchRecipe SWATCH_RECIPES[] = {
+    // name      hue  span  saturation per row          value per row
+    { "BASIC",     0, 219, {255, 255, 170,  90,   0}, {255, 140, 255, 255, 255} },
+    { "VIVID",     0, 219, {255, 255, 255, 255, 255}, {255, 210, 160, 110,  60} },
+    { "PASTEL",    0, 219, {150, 110,  80,  55,  35}, {255, 255, 255, 255, 255} },
+    { "WARM",    248,  64, {255, 220, 170, 120,  70}, {255, 255, 255, 255, 255} },
+    { "COOL",     96, 104, {255, 220, 170, 120,  70}, {255, 255, 255, 255, 255} },
+    { "DEEP",      0, 219, {255, 255, 255, 230, 200}, {120,  90,  64,  44,  28} },
+    { "NEON",      8, 219, {255, 255, 255, 255, 255}, {255, 255, 255, 255, 255} },
+};
+
+void fillWhites(SwatchPalette &p) {
+    // Colour temperatures (warm to cool) at five brightness levels.
+    static const uint8_t TEMPS[7][3] = {
+        {255, 120,  30}, {255, 160,  70}, {255, 197, 143}, {255, 228, 206},
+        {255, 255, 255}, {201, 226, 255}, {160, 190, 255},
+    };
+    static const uint8_t LEVELS[5] = {255, 180, 120, 70, 35};
+    for (uint8_t row = 0; row < 5; ++row) {
+        for (uint8_t col = 0; col < 7; ++col) {
+            const uint8_t i = row * 7 + col;
+            for (uint8_t c = 0; c < 3; ++c) {
+                p.color[i][c] = static_cast<uint8_t>((static_cast<uint16_t>(TEMPS[col][c]) * LEVELS[row]) / 255);
+            }
+        }
+    }
+}
+
+} // namespace
+
+void initDefaultSwatches(SwatchSet &set) {
+    memset(&set, 0, sizeof(set));
+    constexpr uint8_t RECIPES = sizeof(SWATCH_RECIPES) / sizeof(SWATCH_RECIPES[0]);
+    for (uint8_t p = 0; p < SWATCH_PALETTES; ++p) {
+        SwatchPalette &pal = set.palette[p];
+        pal.count = SWATCH_COLORS;
+        if (p >= RECIPES) {
+            strncpy(pal.name, "WHITES", SWATCH_NAME_LENGTH - 1);
+            fillWhites(pal);
+            continue;
+        }
+        const SwatchRecipe &r = SWATCH_RECIPES[p];
+        strncpy(pal.name, r.name, SWATCH_NAME_LENGTH - 1);
+        for (uint8_t row = 0; row < 5; ++row) {
+            for (uint8_t col = 0; col < 7; ++col) {
+                const uint8_t hue = static_cast<uint8_t>(r.hueStart + (static_cast<uint16_t>(r.hueSpan) * col) / 6);
+                CRGB c = CHSV(hue, r.sat[row], r.val[row]);
+                if (p == 0 && row == 4) {
+                    // BASIC: bottom row is white to black greys.
+                    const uint8_t g = static_cast<uint8_t>(255 - col * 40);
+                    c = CRGB(g, g, g);
+                }
+                const uint8_t i = row * 7 + col;
+                pal.color[i][0] = c.r;
+                pal.color[i][1] = c.g;
+                pal.color[i][2] = c.b;
+            }
+        }
+    }
+}
+
 void initDefaultPalettes(Palette *palettes) {
     for (uint8_t i = 0; i < NUM_PALETTES; ++i) {
         palettes[i].count = BUILTINS[i].count;

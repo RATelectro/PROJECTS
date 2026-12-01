@@ -86,9 +86,24 @@ public:
     Palette *palettes() { return _data.palettes; }
     bool savePalettes() { return _storeReady && _store.save(_data); }
 
+    // Fixed-colour palettes for the colour picker (own NVS blob).
+    SwatchSet &swatches() { return _swatches; }
+    bool saveSwatches() { return _storeReady && _store.saveSwatches(_swatches); }
+    // On-device UI LED effects (picker sweep / nav pulse).
+    UiSettings &ui() { return _ui; }
+    // Keypress effect colour (applied immediately, stored in NVS).
+    bool setKeypressColor(const KeypressColorSettings &settings) {
+        _led.setKeypressColor(settings);
+        return _storeReady && _store.saveKeypressColor(settings);
+    }
+    bool saveUi() { return _storeReady && _store.saveUi(_ui); }
+
     // Device-wide global settings (rollover, USB/BT, multikey, OLED...).
     GlobalSettings &globals() { return _globals; }
     bool saveGlobals();
+    // LED output pipeline (rate, dithering, subframe clock, jitter). Applied
+    // immediately and written to NVS.
+    bool setLedOutput(const LedOutputSettings &settings);
     void noteGlobalsChanged() { _globalsDirty = true; _globalsChangedAtMs = millis(); }
 
     // Preset slots: full global configuration snapshots.
@@ -141,6 +156,8 @@ private:
     GameManager _games;
     KeymapData _data = {};
     GlobalSettings _globals = defaultGlobalSettings();
+    SwatchSet _swatches = {};
+    UiSettings _ui = defaultUiSettings();
     bool _storeReady = false;
     uint8_t _dirtyLayers = 0;
     bool _metadataDirty = false;

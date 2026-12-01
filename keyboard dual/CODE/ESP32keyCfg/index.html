@@ -260,6 +260,40 @@
           <select id="l3-mix">
             <option value="0">ADD NORM (keeps hue)</option><option value="1">ADD CLIP</option>
             <option value="2">MAX</option><option value="3">SCREEN</option><option value="4">HUE</option>
+            <option value="5">HUE BLEND (new colours)</option><option value="6">HUE RAND</option>
+            <option value="7">INTERFERE (alike add, opposites cancel)</option><option value="8">SHIMMER</option>
+            <option value="9">DIFFERENCE</option>
+          </select>
+        </label>
+        <label class="field">Animation processing rate (strip refresh is always 400 Hz)
+          <select id="l3-rate">
+            <option value="100">100 fps (2-bit dithering)</option>
+            <option value="50">50 fps (3-bit dithering, smoother at low brightness)</option>
+          </select>
+        </label>
+        <label class="field">Temporal dithering (finer low-brightness steps)
+          <select id="l3-dither">
+            <option value="1">ON</option><option value="0">OFF</option>
+          </select>
+        </label>
+        <label class="field">Dither bits (more = finer steps, lower flicker frequency)
+          <select id="l3-dither-bits">
+            <option value="0">AUTO (keeps flicker at 150 Hz or faster)</option>
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+          </select>
+        </label>
+        <label class="field">Dither minimum level (darker levels are rounded, not dithered)
+          <input id="l3-dither-min" type="number" min="0" max="8" step="1">
+        </label>
+        <label class="field">Strip refresh clock
+          <select id="l3-clock">
+            <option value="MAX">MAX (~740 Hz, evenly spaced)</option>
+            <option value="GRID">400 Hz (scan slots)</option>
+          </select>
+        </label>
+        <label class="field">Refresh jitter (breaks beating with the LEDs' own PWM)
+          <select id="l3-jitter">
+            <option value="1">ON</option><option value="0">OFF</option>
           </select>
         </label>
         <label class="field">Effect speed (1-255, 128 = 1x)
@@ -268,14 +302,26 @@
         <label class="field">Keypress anim speed
           <input id="l3-kpspeed" type="number" min="1" max="255" step="1">
         </label>
+        <label class="field">Keypress colour (pulse / ripple)
+          <select id="l3-kpcolor">
+            <option value="CYCLE">CYCLE (hue changes every press)</option>
+            <option value="RANDOM">RANDOM</option>
+            <option value="FIXED">FIXED (colour below)</option>
+            <option value="BASE">BASE (global colour)</option>
+          </select>
+        </label>
+        <label class="field">Fixed keypress colour <input id="l3-kpcolor-rgb" type="color"></label>
+        <label class="field">Cycle hue step (1-255)
+          <input id="l3-kpstep" type="number" min="1" max="255" step="1">
+        </label>
         <label class="field">Sleep anim speed
           <input id="l3-slspeed" type="number" min="1" max="255" step="1">
         </label>
-        <label class="field">Backlight brightness (idle keys)
+        <label class="field">Backlight = minimum key brightness
           <input id="l3-backlight" type="range" min="0" max="255" step="1">
           <span id="l3-backlight-val" class="mono"></span>
         </label>
-        <label class="field">Backlight colour <input id="l3-backlight-color" type="color"></label>
+        <label class="field">Backlight colour (dark keys) <input id="l3-backlight-color" type="color"></label>
         <label class="field">Layer-change flash
           <select id="l3-flash"><option value="0">OFF</option><option value="1">ON</option></select>
         </label>
@@ -315,6 +361,37 @@
       <div id="pal-stops" class="row wrap"></div>
       <div class="hint">Stops crossfade across the 0-255 palette position. Changes are written
         into the keyboard keymap (presets and backups include them).</div>
+    </div>
+
+    <div class="card">
+      <h2>Colour picker palettes (8 fixed palettes, shown on the keys)</h2>
+      <div class="row wrap">
+        <label class="field">Palette <select id="sw-index"></select></label>
+        <label class="field">Name <input id="sw-name" type="text" maxlength="9" style="width:9em"></label>
+        <label class="field">Colours used <input id="sw-count" type="number" min="0" max="35" step="1" style="width:5em"></label>
+        <button id="btn-sw-read" class="btn needs-conn">Read</button>
+        <button id="btn-sw-write" class="btn primary needs-conn">Write palette</button>
+        <button id="btn-sw-reset" class="btn needs-conn">Reset all to factory</button>
+      </div>
+      <div id="sw-grid" class="swatch-grid"></div>
+      <div class="hint">The grid matches the keyboard (7 keys wide, 5 tall): colour N lights key N
+        in the on-device colour picker. Cells after "Colours used" stay dark. Fill tools:
+        <button id="btn-sw-hues" class="btn small">Hue wheel</button>
+        <button id="btn-sw-fade" class="btn small">Fade first to last</button></div>
+      <h3>Picker LED effects</h3>
+      <div class="row wrap">
+        <label class="field">Selected key sweep min <input id="ui-sel-min" type="number" min="0" max="255" style="width:5em"></label>
+        <label class="field">max <input id="ui-sel-max" type="number" min="0" max="255" style="width:5em"></label>
+        <label class="field">period ms <input id="ui-sel-ms" type="number" min="100" max="5000" step="50" style="width:6em"></label>
+      </div>
+      <div class="row wrap">
+        <label class="field">Nav pulse brightness <input id="ui-nav-bright" type="number" min="0" max="255" style="width:5em"></label>
+        <label class="field">hue shift <input id="ui-nav-hue" type="number" min="0" max="255" style="width:5em"></label>
+        <label class="field">length ms <input id="ui-nav-ms" type="number" min="0" max="2000" step="10" style="width:6em"></label>
+        <label class="field">every ms <input id="ui-nav-every" type="number" min="200" max="10000" step="100" style="width:6em"></label>
+        <button id="btn-ui-read" class="btn needs-conn">Read</button>
+        <button id="btn-ui-write" class="btn primary needs-conn">Write</button>
+      </div>
     </div>
   </section>
 

@@ -20,9 +20,20 @@ enum LedEffect : uint8_t {
 
 enum KeypressAnimation : uint8_t {
     KEYPRESS_NONE = 0,
-    KEYPRESS_PULSE = 1,
-    KEYPRESS_SPARKLE = 2,
-    KEYPRESS_RIPPLE = 3
+    KEYPRESS_PULSE = 1,      // the key glows and fades
+    KEYPRESS_SPARKLE = 2,    // pulse in a random colour
+    KEYPRESS_RIPPLE = 3,     // diamond wave travels over the board
+    KEYPRESS_CROSS = 4,      // wave runs out along the key's row and column
+    KEYPRESS_RING = 5,       // round ring expands from the key
+    KEYPRESS_FIREWORK = 6,   // flash, then sparks burst around the key
+    KEYPRESS_COMET = 7,      // streaks shoot left and right along the row
+    KEYPRESS_RAIN = 8,       // a drop falls down the column and splashes
+    KEYPRESS_HEARTBEAT = 9,  // double thump: key and its neighbours
+    KEYPRESS_BLOOM = 10,     // soft glow swells over the 5x5 neighbourhood
+    KEYPRESS_ORBIT = 11,     // a dot circles the key once
+    KEYPRESS_RAINBOW = 12,   // ripple whose rings step through the hues
+    KEYPRESS_STROBE = 13,    // the key strobes four times
+    KEYPRESS_LAST = KEYPRESS_STROBE
 };
 
 enum SleepAnimation : uint8_t {
@@ -56,7 +67,18 @@ enum LedMixMode : uint8_t {
     MIX_ADD = 1,      // saturating add
     MIX_MAX = 2,      // channelwise max
     MIX_SCREEN = 3,   // screen blend: brightens smoothly, avoids flat white
-    MIX_HUE = 4       // hue of the brighter colour, value = combined brightness
+    MIX_HUE = 4,      // hue of the brighter colour, value = combined brightness
+    MIX_HUE_BLEND = 5,// hues blend on the colour wheel -> new colours (red+blue = magenta)
+    MIX_HUE_RAND = 6, // each mixed LED takes a random hue, held while the mix lasts
+    MIX_INTERFERE = 7,// colours add as waves on the colour wheel: alike reinforce, opposites cancel
+    MIX_SHIMMER = 8,  // hue blend whose overlap shimmers through nearby hues over time
+    MIX_DIFFERENCE = 9,// |a - b| per channel: equal colours cancel, different ones contrast
+    MIX_MODE_LAST = MIX_DIFFERENCE
+};
+
+// Names in KeypressAnimation order (CLI, menu, webapp).
+static const char *const KEYPRESS_NAMES[KEYPRESS_LAST + 1] = {
+    "OFF", "PULSE", "SPARKLE", "RIPPLE", "CROSS", "RING", "FIREWORK", "COMET", "RAIN", "HEARTBEAT", "BLOOM", "ORBIT", "RAINBOW", "STROBE"
 };
 
 // Maximum number of colour stops inside one palette.
@@ -118,6 +140,109 @@ struct __attribute__((packed)) LedGlobalSettings {
 };
 
 static_assert(sizeof(LedGlobalSettings) == 135, "LedGlobalSettings size changed");
+
+// Fixed-colour ("swatch") palettes for the on-device colour picker. Colour i
+// sits on physical key i+1 in picture order (7 wide x 5 tall, left-to-right,
+// top-to-bottom), so the keyboard itself shows the palette. Stored as their
+// own NVS blob; edited from the webapp (GET/SET SWATCH).
+constexpr uint8_t SWATCH_PALETTES = 8;
+constexpr uint8_t SWATCH_COLORS = 35;
+constexpr uint8_t SWATCH_NAME_LENGTH = 10;
+
+struct __attribute__((packed)) SwatchPalette {
+    char name[SWATCH_NAME_LENGTH];   // NUL-terminated, A-Z 0-9 _ -
+    uint8_t count;                   // colours used, 0 = empty palette
+    uint8_t color[SWATCH_COLORS][3];
+};
+
+static_assert(sizeof(SwatchPalette) == 116, "SwatchPalette size changed");
+
+struct __attribute__((packed)) SwatchSet {
+    SwatchPalette palette[SWATCH_PALETTES];
+};
+
+// Colour of keypress effects (pulse / ripple). Own NVS blob (LedGlobalSettings
+// has a fixed wire size). SPARKLE always uses random colours.
+enum KeypressColorMode : uint8_t {
+    KP_COLOR_BASE = 0,   // the global colour (same as the STATIC effect)
+    KP_COLOR_FIXED = 1,  // its own colour
+    KP_COLOR_RANDOM = 2, // random hue per press
+    KP_COLOR_CYCLE = 3,  // hue advances by hueStep on every press
+    KP_COLOR_LAST = KP_COLOR_CYCLE
+};
+
+struct __attribute__((packed)) KeypressColorSettings {
+    uint8_t mode;     // KeypressColorMode
+    uint8_t r, g, b;  // KP_COLOR_FIXED colour
+    uint8_t hueStep;  // KP_COLOR_CYCLE hue advance per press (256 = full wheel)
+    uint8_t reserved[3];
+};
+
+static_assert(sizeof(KeypressColorSettings) == 8, "KeypressColorSettings size changed");
+
+inline KeypressColorSettings defaultKeypressColorSettings() {
+    KeypressColorSettings s = {};
+    s.mode = KP_COLOR_CYCLE;
+    s.r = 0; s.g = 160; s.b = 255;
+    s.hueStep = 47; // odd: walks the whole wheel before repeating
+    return s;
+}
+
+// On-device UI LED effects (colour picker). Own NVS blob, CLI GET/SET UI.
+struct __attribute__((packed)) UiSettings {
+    uint8_t selSweepMin;       // selected palette key: brightness sweep low end (0..255)
+    uint8_t selSweepMax;       // ... high end
+    uint16_t selSweepMs;       // ... one full darker-brighter-darker period
+    uint8_t navPulseBright;    // nav keys: brightness added at the pulse peak
+    uint8_t navPulseHue;       // nav keys: hue shift at the pulse peak (256 = full wheel)
+    uint16_t navPulseMs;       // nav keys: pulse duration
+    uint16_t navPulseEveryMs;  // nav keys: pulse interval
+    uint8_t reserved[6];
+};
+
+static_assert(sizeof(UiSettings) == 16, "UiSettings size changed");
+
+inline UiSettings defaultUiSettings() {
+    UiSettings s = {};
+    s.selSweepMin = 40;
+    s.selSweepMax = 255;
+    s.selSweepMs = 900;
+    s.navPulseBright = 140;
+    s.navPulseHue = 24;
+    s.navPulseMs = 350;
+    s.navPulseEveryMs = 2000;
+    return s;
+}
+
+// LED output pipeline (not part of LedGlobalSettings, whose size is fixed by
+// the preset/multikey wire format): processed frame rate and dithering.
+enum LedClock : uint8_t {
+    LED_CLOCK_GRID = 0, // 400 Hz subframes from the 1 ms scan slots
+    LED_CLOCK_MAX = 1,  // free-running back-to-back DMA (~740 Hz), even spacing
+};
+
+struct __attribute__((packed)) LedOutputSettings {
+    uint8_t rate;        // processed frames per second: 100 or 50
+    uint8_t dither;      // subframe dithering on/off
+    uint8_t ditherBits;  // fractional bits 1..4, 0 = auto (slowest flicker >= 150 Hz)
+    uint8_t clock;       // LedClock
+    uint8_t jitter;      // MAX clock: random 0..120 us extra reset per subframe
+    uint8_t ditherMin;   // integer levels below this are rounded, not dithered (0 = off)
+    uint8_t reserved[2];
+};
+
+static_assert(sizeof(LedOutputSettings) == 8, "LedOutputSettings size changed");
+
+inline LedOutputSettings defaultLedOutputSettings() {
+    LedOutputSettings s = {};
+    s.rate = 100;
+    s.dither = 1;
+    s.ditherBits = 0;
+    s.clock = LED_CLOCK_MAX;
+    s.jitter = 1;
+    s.ditherMin = 0;
+    return s;
+}
 
 // Device-wide (non-LED) settings: HID/connection, multikey, OLED behaviour.
 struct __attribute__((packed)) GlobalSettings {

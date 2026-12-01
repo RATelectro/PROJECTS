@@ -9,6 +9,9 @@
 
 void initDefaultPalettes(Palette *palettes);
 
+// Factory fixed-colour palettes for the colour picker (see SwatchPalette).
+void initDefaultSwatches(SwatchSet &set);
+
 // Colour at 0..255 position with crossfade between adjacent stops.
 CRGB paletteColor(const Palette &palette, uint8_t position);
 

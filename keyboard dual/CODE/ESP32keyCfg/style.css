@@ -361,3 +361,9 @@ body.offline #btn-connect { opacity: 1; pointer-events: auto; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 18px; margin: 8px 0; }
 #pal-stops .pal-stop { display: flex; align-items: center; gap: 6px; }
 #pal-stops input[type=color] { width: 44px; height: 26px; padding: 0; }
+
+/* Fixed colour palettes: one cell per key, physical 7 x 5 layout. */
+.swatch-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 52px)); gap: 6px; margin: 10px 0; }
+.swatch-cell { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; opacity: 1; }
+.swatch-cell input[type=color] { width: 100%; height: 34px; padding: 0; border: 1px solid #0003; border-radius: 4px; cursor: pointer; }
+.swatch-cell.unused { opacity: .3; }

@@ -10,6 +10,13 @@ const char *slotKey(uint8_t slot) {
 }
 
 const char *LED_KEY = "ledcfg";
+const char *LED_OUT_KEY = "ledout";
+const char *SWATCH_KEY = "swatch";
+const char *UI_KEY = "uicfg";
+const char *KP_COLOR_KEY = "kpcolor";
+constexpr uint32_t KP_COLOR_MAGIC = 0x4D4B4B43UL; // "MKKC"
+constexpr uint32_t SWATCH_MAGIC = 0x4D4B5357UL; // "MKSW"
+constexpr uint32_t UI_MAGIC = 0x4D4B5549UL;     // "MKUI"
 const char *GLOBAL_KEY = "globals";
 
 void presetKey(uint8_t slot, char *out) {
@@ -139,7 +146,8 @@ bool KeymapStore::readSlot(uint8_t slot, KeymapData &out) {
             // Migrate a v2 slot in place.
             if (_preferences.getBytes(slotKey(slot), &out, length) != length) return false;
             if (!upgradeV2(out)) return false;
-            save(out);
+            _migrate = out; // save() reuses _candidate, which may be `out`
+            save(_migrate);
             _activeSlot = slot;
             return true;
         }
@@ -154,15 +162,27 @@ bool KeymapStore::readSlot(uint8_t slot, KeymapData &out) {
 }
 
 bool KeymapStore::load(KeymapData &out) {
-    KeymapData candidate;
     bool found = false;
     uint32_t newest = 0;
 
     for (uint8_t slot = 0; slot < 2; ++slot) {
-        if (!readSlot(slot, candidate)) continue;
-        if (!found || newer(candidate.generation, newest)) {
-            out = candidate;
-            newest = candidate.generation;
+        if (!readSlot(slot, _candidate)) continue;
+        if (!found || newer(_candidate.generation, newest)) {
+            out = _candidate;
+            newest = _candidate.generation;
+            _activeSlot = slot;
+            found = true;
+        }
+    }
+    return found;
+}
+
+bool KeymapStore::newestGeneration(uint32_t &generation) {
+    bool found = false;
+    for (uint8_t slot = 0; slot < 2; ++slot) {
+        if (!readSlot(slot, _candidate)) continue;
+        if (!found || newer(_candidate.generation, generation)) {
+            generation = _candidate.generation;
             _activeSlot = slot;
             found = true;
         }
@@ -171,9 +191,9 @@ bool KeymapStore::load(KeymapData &out) {
 }
 
 bool KeymapStore::save(KeymapData &data) {
-    KeymapData previous;
+    uint32_t previousGeneration = 0;
     uint32_t generation = 1;
-    if (load(previous)) generation = previous.generation + 1;
+    if (newestGeneration(previousGeneration)) generation = previousGeneration + 1;
     const uint8_t targetSlot = _activeSlot == 0 ? 1 : 0;
 
     data.magic = MAGIC;
@@ -187,10 +207,9 @@ bool KeymapStore::save(KeymapData &data) {
         return false;
     }
 
-    KeymapData verify;
-    if (!readSlot(targetSlot, verify) ||
-        verify.generation != generation || verify.crc32 != data.crc32 ||
-        memcmp(&verify, &data, sizeof(data)) != 0) {
+    if (!readSlot(targetSlot, _verify) ||
+        _verify.generation != generation || _verify.crc32 != data.crc32 ||
+        memcmp(&_verify, &data, sizeof(data)) != 0) {
         return false;
     }
     _activeSlot = targetSlot;
@@ -199,11 +218,10 @@ bool KeymapStore::save(KeymapData &data) {
 
 bool KeymapStore::saveLayer(KeymapData &ram, uint8_t layer) {
     if (layer >= Config::MAX_LAYERS) return false;
-    KeymapData stored;
-    if (!load(stored)) stored = ram;
+    if (!load(_stored)) _stored = ram;
 
-    memcpy(stored.layers[layer], ram.layers[layer], sizeof(stored.layers[layer]));
-    return save(stored);
+    memcpy(_stored.layers[layer], ram.layers[layer], sizeof(_stored.layers[layer]));
+    return save(_stored);
 }
 
 bool KeymapStore::saveLed(const LedGlobalSettings &settings) {
@@ -212,6 +230,38 @@ bool KeymapStore::saveLed(const LedGlobalSettings &settings) {
 
 bool KeymapStore::loadLed(LedGlobalSettings &out) {
     return getBlob(_preferences, LED_KEY, LED_MAGIC, LED_VERSION, out);
+}
+
+bool KeymapStore::saveLedOutput(const LedOutputSettings &settings) {
+    return putBlob(_preferences, LED_OUT_KEY, LED_OUT_MAGIC, 2, settings);
+}
+
+bool KeymapStore::loadLedOutput(LedOutputSettings &out) {
+    return getBlob(_preferences, LED_OUT_KEY, LED_OUT_MAGIC, 2, out);
+}
+
+bool KeymapStore::saveSwatches(const SwatchSet &set) {
+    return putBlob(_preferences, SWATCH_KEY, SWATCH_MAGIC, 1, set);
+}
+
+bool KeymapStore::loadSwatches(SwatchSet &out) {
+    return getBlob(_preferences, SWATCH_KEY, SWATCH_MAGIC, 1, out);
+}
+
+bool KeymapStore::saveUi(const UiSettings &settings) {
+    return putBlob(_preferences, UI_KEY, UI_MAGIC, 1, settings);
+}
+
+bool KeymapStore::loadUi(UiSettings &out) {
+    return getBlob(_preferences, UI_KEY, UI_MAGIC, 1, out);
+}
+
+bool KeymapStore::saveKeypressColor(const KeypressColorSettings &settings) {
+    return putBlob(_preferences, KP_COLOR_KEY, KP_COLOR_MAGIC, 1, settings);
+}
+
+bool KeymapStore::loadKeypressColor(KeypressColorSettings &out) {
+    return getBlob(_preferences, KP_COLOR_KEY, KP_COLOR_MAGIC, 1, out);
 }
 
 bool KeymapStore::saveGlobal(const GlobalSettings &settings) {

@@ -22,7 +22,7 @@
 
   const LAYER_MODES = ['MOMENTARY', 'SWITCH', 'MODAL'];
   const LED_EFFECTS = ['OFF', 'STATIC', 'RAINBOW', 'BREATHE', 'CUSTOM'];
-  const KEYPRESS_ANIMS = ['OFF', 'PULSE', 'SPARKLE', 'RIPPLE'];
+  const KEYPRESS_ANIMS = ['OFF', 'PULSE', 'SPARKLE', 'RIPPLE', 'CROSS', 'RING', 'FIREWORK', 'COMET', 'RAIN', 'HEARTBEAT', 'BLOOM', 'ORBIT', 'RAINBOW', 'STROBE'];
   const SLEEP_ANIMS = ['OFF', 'BREATHE', 'RAINBOW'];
 
   // Modifier bitmask, bit order matches the firmware (mods byte in the HID report).

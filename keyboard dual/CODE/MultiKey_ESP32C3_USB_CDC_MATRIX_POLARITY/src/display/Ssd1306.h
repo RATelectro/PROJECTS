@@ -3,29 +3,31 @@
 #include <Arduino.h>
 #include "../../KeyboardConfig.h"
 
-// Minimal SSD1306 128x64 driver (page-addressing, bit-banged I2C).
+// Minimal SSD1306 128x64 driver over hardware I2C (via IoScheduler).
 //
-// The display shares SCL/SDA with matrix rows 3/4 (GPIO7/8). The hardware I2C
-// peripheral cannot be used there (the scanner's GPIO writes would reroute
-// the pins), so the driver bit-bangs the bus with digitalWrite() on
-// open-drain pins — open-drain HIGH doubles as the matrix "active row" level
-// via the module's pull-ups, so scanning and I2C interleave without any pin
-// reconfiguration. Render into the framebuffer at any time, then call
-// update() once per main-loop iteration: each call pushes at most
-// OLED_CHUNK_BYTES of GDDRAM and returns immediately, so a full 1 KB frame
-// spreads across several matrix scans and is paced to 60 fps.
-//
-// Reconnect handling: the panel ACKs every transaction's address byte; the
-// driver reads that bit. If several transactions in a row go un-ACKed (panel
-// unplugged, power-cycled, or wedged), the panel is declared offline and
-// update() retries a bus-recovery + full init every 500 ms until it answers.
-// A reconnected (cold, POR-state) panel therefore comes back on its own.
+// Render into the framebuffer at any time and call update() every main-loop
+// iteration. update() never blocks: at most every 1000/OLED_FPS ms it diffs
+// the framebuffer against what the panel holds and hands the changed page
+// range to the IoScheduler, which streams it interrupt-driven in the I2C
+// part of each 1 ms scan slot (~80 bytes per slot at 1 MHz, so a full 1 KB
+// frame takes ~13 slots). An unplugged / power-cycled panel is detected by
+// NACKs and re-initialised every 500 ms until it answers.
 //
 // DISPLAY_ROTATE_180 (compile-time) flips both axes.
+
+// UI glyphs usable inside drawText() strings.
+#define GLYPH_UP "\x01"
+#define GLYPH_DOWN "\x02"
+#define GLYPH_LEFT "\x03"
+#define GLYPH_RIGHT "\x04"
+#define GLYPH_ENTER "\x05"
+#define GLYPH_UPDOWN "\x06"
+#define GLYPH_LEFTRIGHT "\x07"
+
 class Ssd1306 {
 public:
-    void begin();          // claims the shared pins; retries the init on NACK
-    void update();         // push one slice; call every main-loop iteration
+    void begin();          // IoScheduler must be running; init is retried until ACKed
+    void update();         // non-blocking; call every main-loop iteration
     void wake();
     void sleep();
 
@@ -43,25 +45,34 @@ public:
     uint8_t textWidth(const char *text) const;
 
     bool asleep() const { return _asleep; }
+    bool online() const { return !_offline; }
     uint16_t frameCounter() const { return _frameCounter; }
 
     static constexpr uint8_t CHAR_W = 5; // 4 px glyph + 1 px spacing
     static constexpr uint8_t CHAR_H = 7; // 6 px glyph + 1 px spacing
 
 private:
-    void sendCommand(uint8_t command);
-    void pushChunk();
-    bool tryInit();            // bus recovery + init stream; true if the panel ACKed
-    void noteNack();           // count un-ACKed transactions, go offline on repeats
+    enum Job : uint8_t { JOB_NONE = 0, JOB_INIT, JOB_COMMANDS, JOB_FRAME };
 
-    uint8_t _buffer[Config::OLED_WIDTH * Config::OLED_HEIGHT / 8] = {};
-    uint16_t _cursor = 0;            // GDDRAM byte cursor for the current frame
-    bool _sending = false;
+    void queueCommands(const uint8_t *commands, uint8_t count);
+    bool submitInit();
+    bool submitFrame(uint32_t now);
+    void finishJob(bool ok, uint32_t now);
+
+    uint8_t _buffer[Config::OLED_WIDTH * Config::OLED_HEIGHT / 8] = {}; // drawn by the UI
+    uint8_t _shadow[Config::OLED_WIDTH * Config::OLED_HEIGHT / 8] = {}; // on (or going to) the panel
+    uint8_t _window[6] = {};       // column/page window command for the job in flight
+    uint8_t _cmdQueue[16] = {};    // commands waiting for the bus (sleep/wake)
+    uint8_t _cmdQueueLen = 0;
+    uint8_t _jobCommands[16] = {}; // commands of the job in flight
+    uint8_t _job = JOB_NONE;
     bool _asleep = false;
-    bool _offline = true;            // panel not answering; update() retries init
-    uint8_t _nacks = 0;              // consecutive un-ACKed transactions
-    uint32_t _initRetryMs = 0;       // next allowed init retry while offline
-    uint32_t _frameDeadlineMs = 0;
+    bool _offline = true;          // panel not answering; update() retries init
+    bool _forceFull = true;        // next frame sends every page
+    uint8_t _nacks = 0;            // consecutive failed jobs
+    uint32_t _initRetryMs = 0;     // next allowed init attempt while offline
+    uint32_t _nextFrameMs = 0;
+    uint32_t _lastFullMs = 0;
     uint16_t _frameCounter = 0;
 };
 

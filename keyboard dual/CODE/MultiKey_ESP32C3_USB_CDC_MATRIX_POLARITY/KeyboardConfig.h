@@ -16,20 +16,29 @@ extern const uint8_t COL_PINS[COLS];
 
 constexpr uint8_t LED_PIN = 2;
 constexpr uint8_t DEFAULT_BRIGHTNESS = 50;
-constexpr uint8_t LED_FPS = 60;
+// WS2812 output (src/led/LedOutput): SPI2 + GDMA, 4 SPI bits per WS2812 bit
+// at 3.2 MHz (T0H 0.31 us, T1H 0.63 us, bit 1.25 us: inside the WS2812B-2020
+// timing table). Frames are *processed* (animations rendered) at 100 or 50
+// fps; the strip is *refreshed* with temporal dithering either at
+// LED_SUBFRAME_HZ from the scan slots or free-running (~740 Hz, LED CLOCK MAX).
+constexpr uint32_t LED_SPI_HZ = 3200000;
+constexpr uint16_t LED_SUBFRAME_HZ = 400;
+constexpr uint8_t LED_DEFAULT_RATE = 100; // processed fps: 100 or 50
 constexpr uint32_t HELLO_SWEEP_SPEED_MS = 45; // hello sweep totals ~1 s
 
-// SSD1306 OLED. SDA/SCL share matrix rows 3/4; the display driver bit-bangs
-// I2C with plain digitalWrite() on open-drain pins, so the hardware I2C
-// peripheral is never attached and the matrix scanner keeps full control of
-// the pins between display chunks (open-drain HIGH = released = active row
-// via the module's pull-ups, LOW = inactive row).
+// SSD1306 OLED. SDA/SCL share matrix rows 3/4. The real-time I/O scheduler
+// (src/hw/IoScheduler) owns both pins: every SCAN_PERIOD_US slot it routes
+// them to plain GPIO for the matrix scan, then back to the hardware I2C
+// controller (two GPIO-matrix register writes each way) and streams the next
+// interrupt-driven display chunk in the remaining time of the slot.
 constexpr uint8_t OLED_WIDTH = 128;
 constexpr uint8_t OLED_HEIGHT = 64;
 constexpr uint8_t OLED_I2C_ADDR = 0x3C;
 constexpr uint8_t OLED_PIN_SDA = 8; // shared with ROW_PINS[3]
 constexpr uint8_t OLED_PIN_SCL = 7; // shared with ROW_PINS[4]
-constexpr uint16_t OLED_CHUNK_BYTES = 128; // sent per update() slice
+constexpr uint32_t OLED_I2C_HZ = 1000000; // hardware I2C clock (drop to 400000 if the bus is marginal)
+constexpr uint8_t OLED_FPS = 50;          // display frame rate cap
+constexpr uint32_t OLED_FULL_REFRESH_MS = 2000; // resend all pages periodically (self-heals glitches)
 // Rotate the framebuffer 180 degrees (panel mounted with the yellow band at
 // the bottom). 1 = rotated, 0 = normal.
 #ifndef DISPLAY_ROTATE_180
@@ -74,7 +83,14 @@ constexpr uint8_t MULTIKEY_MAX_SLAVES = 5;
 constexpr uint8_t MATRIX_PRESSED_LEVEL = HIGH;
 constexpr uint8_t MATRIX_ROW_ACTIVE_LEVEL = HIGH;
 constexpr uint8_t MATRIX_ROW_INACTIVE_LEVEL = LOW;
+// Matrix scan timing. One scan per SCAN_PERIOD_US slot; each row is held for
+// ROW_SETTLE_US before its columns are sampled. The settle wait is a timer
+// alarm, not a busy loop, so a longer settle costs bus time, not CPU time.
+// I2C gets what is left of the slot minus I2C_SLOT_GUARD_US:
+//   1000 - 7 x 30 - 60 = ~730 us = ~80 bytes at 1 MHz.
+constexpr uint32_t SCAN_PERIOD_US = 1000;
 constexpr uint32_t ROW_SETTLE_US = 30;
+constexpr uint32_t I2C_SLOT_GUARD_US = 60;
 constexpr uint32_t DEBOUNCE_MS = 5;
 
 #ifndef HOLD_DUR_MS
@@ -108,7 +124,7 @@ constexpr const char *COM_SERVICE_UUID = "0xFFE0";
 constexpr const char *COM_TX_UUID = "0xFFE1";
 constexpr const char *COM_RX_UUID = "0xFFE2";
 
-constexpr const char *FIRMWARE_VERSION = "3.0.0";
+constexpr const char *FIRMWARE_VERSION = "3.1.0";
 constexpr uint16_t SERIAL_PROTOCOL_VERSION = 2;
 
 } // namespace Config

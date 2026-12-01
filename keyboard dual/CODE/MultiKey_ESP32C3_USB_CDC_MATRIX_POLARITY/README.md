@@ -13,16 +13,22 @@ MultiKey_ESP32C3_USB_CDC_MATRIX_POLARITY.ino   setup()/loop(), board checks
 KeyboardConfig.h/.cpp                          pins, sizes, compile-time flags
 KeyAction.h / Keymaps.h/.cpp                   key action model + factory keymaps
 KeyNames.h                                     EN/RU display labels for HID usages
-MatrixScanner.h/.cpp                           debounced matrix scanning
+MatrixScanner.h/.cpp                           debounce of the ISR matrix samples
 Keyboard.h/.cpp                                MultiKey: ties everything together
 HidKeyboard.h/.cpp                             BLE HID, runtime 6KRO/NKRO, reports
 SerialCli.h/.cpp                               USB CDC command line (protocol v2)
 KeymapStore.h/.cpp                             NVS blobs: keymaps v3, LED, globals,
                                                presets, multikey slots
 Settings.h                                     packed settings structs + defaults
-LedController.h/.cpp                           60 fps LED framebuffer engine
+LedController.h/.cpp                           100/50 fps LED framebuffer engine
+src/hw/IoScheduler.h/.cpp                       1 kHz slot timer: matrix scan ISR,
+                                                I2C pin handover + interrupt I2C,
+                                                400 Hz LED subframe clock (GRID mode)
+src/led/LedOutput.h/.cpp                        WS2812 over SPI2+GDMA, ~740 Hz
+                                                frame-locked temporal dithering
 src/led/Palettes.h/.cpp                         16 palettes, crossfade evaluator
-src/display/Ssd1306.h/.cpp                      SSD1306 driver (chunked I2C)
+src/display/Ssd1306.h/.cpp                      SSD1306 driver (dirty-page frames
+                                                over the scheduler's HW I2C)
 src/display/Font4x6.h                           4x6 pixel font
 src/display/Icons.h                             12x12 menu icons
 src/menu/Menu.h/.cpp(h)                         list widget + input model
@@ -55,12 +61,30 @@ src/games/Snake.cpp, LightsOut.cpp, Simon.cpp,  one game per file, each with a
 ## OLED display
 
 The SSD1306 (SCL=GPIO7, SDA=GPIO8) shares pins with matrix rows 3/4. The
-hardware I2C peripheral cannot stay attached to them (the scanner's GPIO
-writes would reroute the pins), so the driver bit-bangs I2C with
-digitalWrite() on permanently open-drain pins — open-drain HIGH doubles as
-the matrix "active row" level via the display module's pull-ups, so scanning
-and I2C interleave with zero pin reconfiguration. One 128-byte page slice is
-pushed per main-loop iteration; a 1 KB frame is 8 slices paced to 60 fps.
+hardware I2C controller (1 MHz) is initialised once; every 1 ms scan slot
+the IoScheduler routes the two pins to plain GPIO for the matrix scan and
+back to the controller with GPIO-matrix register writes (no Arduino calls),
+then streams display data interrupt-driven in the rest of the slot. Frames
+are capped at 50 fps and only changed pages are sent (full refresh every
+2 s). See TIMING.md for the full timing design.
+
+Menu controls are the same everywhere: LEFT = back, RIGHT = open a
+submenu, ENTER = edit / run / save, UP/DOWN = move or change a value (hold
+to go faster; RIGHT while editing a value = step size or gamma ranges). The
+yellow band at the bottom of the panel always shows the hints for the
+current screen (one second in four it shows the long-press tip instead);
+results of actions flash there briefly, and removing a layer or loading /
+overwriting a preset asks for confirmation. A key still held from the
+previous screen does nothing until released. The keymap table (EDIT KEYS) uses all four arrows to move
+and has an EXIT "key" below its bottom row.
+
+Colour picker: the keyboard shows a palette (8 editable fixed palettes from
+the webapp, the 16 gradient palettes, or generated hues; RIGHT switches the
+type). Press a key to select its colour; UP/DOWN step through colours; hold
+UP/DOWN to change palette; hold LEFT/RIGHT to blend toward the neighbouring
+colour (the amount shows on screen, pressing the key again drops it); ENTER
+picks, LEFT cancels. The selected key sweeps darker-brighter, the nav keys
+show the palette and only flash their nav colours every 2 s, and move to a free corner if they cover the selected colour.
 
 Boot: 1 s rainbow LED sweep → 2 s boot chooser (hold all four RED keys to
 open the main menu, otherwise the window expires). The main menu has an EXIT
@@ -74,13 +98,29 @@ colour. Internally these are matrix indices 16/12/22/18/17.
 
 ## LEDs
 
-The LED matrix is a 60 fps framebuffer. Animation planes (base effect,
+The LED matrix is a framebuffer processed at 100 fps (or 50 fps, `LED RATE`)
+and refreshed over SPI2 + GDMA with temporal dithering: free-running at
+~740 subframes/s (`LED CLOCK MAX`, default) or 400 Hz from the scan slots
+(`LED CLOCK GRID`). `LED DITHERBITS` (auto = 2 bits at MAX) trades finer low
+levels against flicker frequency (subframe rate / 2^bits), `LED DITHERMIN`
+rounds the darkest levels instead of dithering them, and `LED JITTER`
+randomises the reset gap so the subframes do not beat with the LEDs' own
+~2 kHz PWM. Animation planes (base effect,
 layer-change flash, keypress fx, BLE indicator, menu/game overlay) are mixed
 with a selectable algorithm (`MIX ADD NORM` default — adds and rescales so
 hues stay saturated and never clip to white; also ADD CLIP / MAX / SCREEN /
-HUE). Every animation family has a speed parameter (128 = 1x). Backlight
-glows idle keys with its colour; keys touched by an animation only get a
-minimum-brightness floor, colour untouched, and backlight turns off in sleep.
+HUE / HUE BLEND — overlapping colours blend on the colour wheel into new
+colours, e.g. red + blue = magenta / HUE RAND — every LED where animations
+overlap takes a random hue for as long as the overlap lasts / INTERFERE —
+colours add as waves on the hue wheel, so alike colours reinforce and
+opposite ones cancel into dark seams / SHIMMER — hue blend whose overlap
+shimmers over time / DIFFERENCE — per-channel |a - b|). Every layer-change
+flash and keypress effect is mixed straight onto the LEDs (base effect plus
+all older effects), oldest first; only the menu/game overlay is drawn
+unmixed on top. Every animation family has a speed parameter (128 = 1x). Backlight
+is the minimum brightness of every key: dark keys show the backlight colour
+at that level, dimmer keys are raised to it (blending from their own colour
+toward the backlight colour as they get darker); it is off in LED sleep.
 Per-layer LED settings (brightness, effect override, colour) are stored
 inside the keymap and move with presets/dumps.
 

@@ -126,7 +126,7 @@ EVENT BLE state=CONNECTED
 | `LED BRIGHTNESS <0..255>` | Global FastLED brightness |
 | `LED COLOR <r> <g> <b>` | Static/pulse color |
 | `LED EFFECT OFF\|STATIC\|RAINBOW\|BREATHE\|CUSTOM` | Base effect |
-| `LED KEYPRESS OFF\|PULSE\|SPARKLE\|RIPPLE` | Optional keypress animation |
+| `LED KEYPRESS <name\|0..13>` | keypress animation: OFF, PULSE, SPARKLE, RIPPLE, CROSS, RING, FIREWORK, COMET, RAIN, HEARTBEAT, BLOOM, ORBIT, RAINBOW, STROBE (`LED STATUS` reports the number) |
 | `LED SLEEP OFF\|BREATHE\|RAINBOW` | Inactivity animation |
 | `LED SLEEP_TIMEOUT <ms>` | Inactivity delay; `0` disables sleep |
 | `LED BLE ON\|OFF` | Enable blue pending and green success animations |
@@ -156,8 +156,15 @@ gains fields (extra key=value pairs — parsers must ignore unknown pairs).
 | Command | Response / purpose |
 |---|---|
 | `LED SPEED <EFFECT|KEYPRESS|SLEEP> <1..255>` | animation speed (128 = 1x) |
-| `LED MIX <0..4>` | stacking algorithm: 0 ADD NORM, 1 ADD CLIP, 2 MAX, 3 SCREEN, 4 HUE |
-| `LED BACKLIGHT <0..255> [r g b]` | idle-key backlight brightness + colour |
+| `LED MIX <0..9>` | stacking algorithm: 0 ADD NORM, 1 ADD CLIP, 2 MAX, 3 SCREEN, 4 HUE, 5 HUE BLEND (hues blend into new colours), 6 HUE RAND (random hue per mixed LED), 7 INTERFERE (hues add as waves: alike reinforce, opposites cancel), 8 SHIMMER (hue blend that shimmers over time), 9 DIFFERENCE (abs difference per channel) |
+| `LED KPCOLOR <BASE|FIXED [r g b]|RANDOM|CYCLE [step]>` | colour of pulse/ripple effects: the global colour, a fixed colour, random per press, or a hue that advances by `step` (default 47) per press. Stored in NVS; `LED STATUS` ends with `kp_color= kp_rgb= kp_step=` |
+| `LED RATE <100|50>` | animation processing rate (fps); the strip refresh stays 400 Hz. Stored in NVS |
+| `LED DITHER <0|1>` | temporal dithering on/off. Stored in NVS |
+| `LED DITHERBITS <0..4>` | fractional bits; 0 = auto (as many as keep the slowest dither component at >= 150 Hz). Limited by subframes per frame |
+| `LED DITHERMIN <0..8>` | levels below this are rounded instead of dithered (stops 0<->1 flicker on the darkest levels) |
+| `LED CLOCK <GRID|MAX>` | subframe clock: 400 Hz from the scan slots, or free-running back-to-back DMA (~740 Hz, 8/16 subframes per 100/50 fps frame) |
+| `LED JITTER <0|1>` | MAX clock: random 0..120 us extra reset per subframe, breaks beating with the LEDs' internal ~2 kHz PWM |
+| `LED BACKLIGHT <0..255> [r g b]` | minimum brightness of every key (linear 0..255) + colour shown by dark keys |
 | `LED LAYERFLASH <ON|OFF> [nr ng nb pr pg pb] [fadeMs]` | layer-change flash colours and fade |
 | `LED LAYER <layer> BRIGHT <0..255>` | per-layer brightness (stored in keymap) |
 | `LED LAYER <layer> EFFECT <0..4|255>` | per-layer effect; 255 = follow global |
@@ -199,6 +206,26 @@ boot boot_ms nav_bright`.
 |---|---|
 | `MENU OPEN` / `MENU CLOSE` | drive the on-device menu over CDC |
 | `GAME LIST` / `GAME START <n>` / `GAME STOP` | games never send HID and are not stored |
+
+`LED STATUS` also reports `rate= dither= dither_bits= dither_min= clock=GRID|MAX jitter= bits_now= subframes=` at the end of the line (`bits_now`/`subframes` = fractional bits and subframes per frame in use).
+
+### Colour picker palettes and picker LED effects
+
+| Command | Response / purpose |
+|---|---|
+| `GET SWATCH <0..7>` | `OK SWATCH index=N count=C name=NAME colors=RRGGBB...` (C colours, colour i lights picture key i+1) |
+| `SET SWATCH <idx> NAME <name>` | up to 9 chars, A-Z 0-9 _ - |
+| `SET SWATCH <idx> COLORS <hex>` | 6 hex digits per colour, up to 35 colours; the count is the string length / 6. Saved to NVS |
+| `SWATCH RESET` | factory fixed palettes |
+| `GET UI` | `OK UI sel_min= sel_max= sel_ms= nav_bright= nav_hue= nav_ms= nav_every=` |
+| `SET UI <SEL_MIN|SEL_MAX|SEL_MS|NAV_BRIGHT|NAV_HUE|NAV_MS|NAV_EVERY> <value>` | selected-key brightness sweep (range, period) and nav-key pulse (brightness, hue shift, length, interval). Saved to NVS |
+
+### Diagnostics
+
+| Command | Purpose |
+|---|---|
+| `RT STATUS` | `OK RT slots=… scan_us=… scan_us_max=… scan_delays=… overruns=… sample_drops=… i2c_txn=… i2c_bytes=… i2c_err=… i2c_abort=… bus_recover=… byte_ns=… led_ticks=… led_subframes=… led_xfers=… wd_kicks=… oled=online|offline` — real-time scheduler counters (see TIMING.md) |
+| `RT RESET` | zero the counters |
 
 ### Bluetooth COM port
 

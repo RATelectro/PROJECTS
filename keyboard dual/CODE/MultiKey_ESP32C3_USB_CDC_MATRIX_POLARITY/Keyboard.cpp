@@ -1,6 +1,7 @@
 #include "Keyboard.h"
 #include "Keymaps.h"
 #include "src/display/Ssd1306.h"
+#include "src/hw/IoScheduler.h"
 #include "src/led/Palettes.h"
 #include <string.h>
 
@@ -39,6 +40,9 @@ void MultiKey::begin() {
     for (uint8_t index = 0; index < Config::NUM_KEYS; ++index) {
         _latched[index] = hidAction();
     }
+    // Real-time I/O first: it owns the matrix and OLED pins and runs the 1 kHz
+    // scan / I2C slots and the 400 Hz LED subframe clock.
+    if (!IoSched.begin()) Serial.println("ERR IoScheduler init failed");
     _scanner.begin();
 
     Display.begin();
@@ -47,6 +51,16 @@ void MultiKey::begin() {
     if (_storeReady) {
         LedGlobalSettings ledSettings;
         if (_store.loadLed(ledSettings)) _led.applySettings(ledSettings);
+        LedOutputSettings output = defaultLedOutputSettings();
+        _store.loadLedOutput(output); // older 4-byte records fall back to defaults
+        _led.setOutputSettings(output);
+    }
+    if (!_storeReady || !_store.loadSwatches(_swatches)) initDefaultSwatches(_swatches);
+    if (_storeReady) {
+        UiSettings ui;
+        if (_store.loadUi(ui)) _ui = ui;
+        KeypressColorSettings kp;
+        if (_store.loadKeypressColor(kp)) _led.setKeypressColor(kp);
     }
     _led.applyLayerSettings(_data.layerLed[_data.baseLayer]);
     applyGlobalSettings();
@@ -64,6 +78,7 @@ void MultiKey::begin() {
 
 void MultiKey::update() {
     const uint32_t nowMs = millis();
+    IoSched.service(nowMs);
     _scanner.update(nowMs);
 
     for (uint8_t index = 0; index < Config::NUM_KEYS; ++index) {
@@ -94,7 +109,7 @@ void MultiKey::update() {
 
     // Menus/games own the keys and the display while active.
     _menu.update(nowMs);
-    Display.update(); // one chunked I2C slice per loop
+    Display.update(); // non-blocking: hands changed pages to the I2C slots
 
     if (!_menu.active()) {
         _hid.update(_physicalPressed, _latched);
@@ -182,6 +197,12 @@ bool MultiKey::saveLedSettings() {
     const bool ok = _store.saveLed(_led.captureSettings());
     if (ok) _led.markSettingsSaved();
     return ok;
+}
+
+bool MultiKey::setLedOutput(const LedOutputSettings &settings) {
+    _led.setOutputSettings(settings);
+    if (!_storeReady) return false;
+    return _store.saveLedOutput(_led.outputSettings());
 }
 
 bool MultiKey::saveGlobals() {
@@ -355,7 +376,7 @@ bool MultiKey::saveKeymaps(int layer) {
 
 bool MultiKey::recallKeymaps(int layer) {
     if (!_storeReady || layer < -1 || layer >= _data.layerCount) return false;
-    KeymapData saved;
+    static KeymapData saved; // ~2 KB: keep it off the loop stack
     if (!_store.load(saved)) return false;
 
     if (layer < 0) {
@@ -375,7 +396,8 @@ bool MultiKey::recallKeymaps(int layer) {
 
 void MultiKey::resetKeymaps(int layer) {
     if (layer < -1 || layer >= _data.layerCount) return;
-    KeymapData defaults = {};
+    static KeymapData defaults; // ~2 KB: keep it off the loop stack
+    defaults = KeymapData{};
     defaults.layerCount = Config::DEFAULT_LAYER_COUNT;
     defaults.holdMs = HOLD_DUR_MS;
     memcpy(defaults.layerNames, DEFAULT_LAYER_NAMES, sizeof(defaults.layerNames));
