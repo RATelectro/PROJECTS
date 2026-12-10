@@ -304,13 +304,6 @@ inline LedGlobalSettings defaultLedGlobalSettings() {
     s.colorR = 0; s.colorG = 20; s.colorB = 0;
     s.prevLayerColorR = 255; s.prevLayerColorG = 255; s.prevLayerColorB = 255;
     s.layerFlashFadeMs = 300;
-};
-    s.backlightBrightness = 0;
-    s.backlightR = 0; s.backlightG = 60; s.backlightB = 40;
-    s.layerFlashEnabled = 1;
-    s.nextLayerColorR = 0; s.nextLayerColorG = 160; s.nextLayerColorB = 0;
-    s.prevLayerColorR = 160; s.prevLayerColorG = 60; s.prevLayerColorB = 0;
-    s.layerFlashFadeMs = 700;
     return s;
 }
 
