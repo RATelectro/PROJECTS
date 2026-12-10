@@ -261,6 +261,10 @@ struct __attribute__((packed)) GlobalSettings {
     uint8_t bootMenuEnabled;
     uint16_t bootMenuTimeMs;     // bootup chooser show time, min 1000
     uint16_t menuNavBrightness;  // LED brightness of the menu nav keys (direct 0..255, default 128)
+    uint8_t oledBrightness;      // OLED display brightness (0-255, default 128)
+    uint8_t oledBrightness;      // OLED display brightness (0-255, default 128)
+    uint8_t oledBrightness;      // OLED display brightness (0-255, default 128)
+    uint8_t oledBrightness;      // OLED display brightness (0-255, default 128)
 };
 
 static_assert(sizeof(GlobalSettings) == 24, "GlobalSettings size changed");
@@ -334,6 +338,7 @@ inline GlobalSettings defaultGlobalSettings() {
     s.bootMenuEnabled = 1;
     s.bootMenuTimeMs = 2000;
     s.menuNavBrightness = 128;
+    s.oledBrightness = 128; // Default OLED brightness
     return s;
 }
 
