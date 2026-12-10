@@ -215,6 +215,9 @@ bool MultiKey::saveGlobals() {
 void MultiKey::applyGlobalSettings() {
     _hid.setRollover(static_cast<RolloverMode>(_globals.rollover));
     _link.applySettings();
+    
+    // Apply OLED brightness setting
+    Display.setBrightness(_globals.oledBrightness);
 }
 
 void MultiKey::applyReceivedConfig(const GlobalSettings &globals,

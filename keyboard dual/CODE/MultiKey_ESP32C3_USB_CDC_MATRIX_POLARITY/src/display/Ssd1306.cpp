@@ -71,6 +71,13 @@ void Ssd1306::begin() {
     _initRetryMs = millis() + 50;
 }
 
+void Ssd1306::setBrightness(uint8_t brightness) {
+    // The SSD1306 has a contrast control register that can be used to adjust
+    // brightness. We need to send the command with the new contrast value.
+    static const uint8_t CONTRAST_CMD[] = {0x81, brightness};
+    queueCommands(CONTRAST_CMD, sizeof(CONTRAST_CMD));
+}
+
 void Ssd1306::queueCommands(const uint8_t *commands, uint8_t count) {
     if (_cmdQueueLen + count > sizeof(_cmdQueue)) return;
     memcpy(_cmdQueue + _cmdQueueLen, commands, count);

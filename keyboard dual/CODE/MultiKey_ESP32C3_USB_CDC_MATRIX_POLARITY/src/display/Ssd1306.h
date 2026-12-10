@@ -30,6 +30,7 @@ public:
     void update();         // non-blocking; call every main-loop iteration
     void wake();
     void sleep();
+    void setBrightness(uint8_t brightness); // Set OLED display brightness
 
     void clear();
     void pixel(int16_t x, int16_t y, bool on = true);
