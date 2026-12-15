@@ -3,19 +3,21 @@
 #include <Arduino.h>
 #include "../../KeyboardConfig.h"
 
-// Minimal SSD1306 128x64 driver over hardware I2C (via IoScheduler).
-//
-// Render into the framebuffer at any time and call update() every main-loop
-// iteration. update() never blocks: at most every 1000/OLED_FPS ms it diffs
-// the framebuffer against what the panel holds and hands the changed page
-// range to the IoScheduler, which streams it interrupt-driven in the I2C
-// part of each 1 ms scan slot (~80 bytes per slot at 1 MHz, so a full 1 KB
-// frame takes ~13 slots). An unplugged / power-cycled panel is detected by
-// NACKs and re-initialised every 500 ms until it answers.
-//
-// DISPLAY_ROTATE_180 (compile-time) flips both axes.
+/*
+ * Minimal SSD1306 128x64 driver over hardware I2C (via IoScheduler).
+ *
+ * Render into the framebuffer at any time and call update() every main-loop
+ * iteration. update() never blocks: at most every 1000/OLED_FPS ms it diffs
+ * the framebuffer against what the panel holds and hands the changed page
+ * range to the IoScheduler, which streams it interrupt-driven in the I2C
+ * part of each 1 ms scan slot (~80 bytes per slot at 1 MHz, so a full 1 KB
+ * frame takes ~13 slots). An unplugged / power-cycled panel is detected by
+ * NACKs and re-initialised every 500 ms until it answers.
+ *
+ * DISPLAY_ROTATE_180 (compile-time) flips both axes.
+ */
 
-// UI glyphs usable inside drawText() strings.
+/* UI glyphs usable inside drawText() strings. */
 #define GLYPH_UP "\x01"
 #define GLYPH_DOWN "\x02"
 #define GLYPH_LEFT "\x03"
@@ -30,7 +32,8 @@ public:
     void update();         // non-blocking; call every main-loop iteration
     void wake();
     void sleep();
-    void setBrightness(uint8_t brightness); // Set OLED display brightness
+    void setBrightness(uint8_t brightness);
+    uint8_t brightness() const { return _contrast[1]; }
 
     void clear();
     void pixel(int16_t x, int16_t y, bool on = true);
@@ -63,9 +66,10 @@ private:
     uint8_t _buffer[Config::OLED_WIDTH * Config::OLED_HEIGHT / 8] = {}; // drawn by the UI
     uint8_t _shadow[Config::OLED_WIDTH * Config::OLED_HEIGHT / 8] = {}; // on (or going to) the panel
     uint8_t _window[6] = {};       // column/page window command for the job in flight
-    uint8_t _cmdQueue[16] = {};    // commands waiting for the bus (sleep/wake)
+    uint8_t _contrast[2] = {0x81, 0xCF}; // contrast command for init and queued updates
+    uint8_t _cmdQueue[16] = {};    // commands waiting for the bus (sleep/wake/brightness)
     uint8_t _cmdQueueLen = 0;
-    uint8_t _jobCommands[16] = {}; // commands of the job in flight
+    uint8_t _jobCommands[32] = {}; // init or queued commands of the job in flight
     uint8_t _job = JOB_NONE;
     bool _asleep = false;
     bool _offline = true;          // panel not answering; update() retries init

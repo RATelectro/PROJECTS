@@ -1,18 +1,18 @@
-// ============================================================================
-// WHACK-A-MOLE
-//
-// 30 seconds of chaos: a "mole" pops up on a random key (orange glow) and
-// vanishes faster and faster as your score climbs. Hit it before it escapes:
-// +1 point. Hit a dark key: -1 point (never below zero). Occasionally a
-// golden "bonus mole" appears and is worth 3 points.
-//
-// Controls:  ENTER     - start the 30 s round
-//            any key   - whack (mole or miss)
-// LEDs:      orange mole, gold bonus mole, everything else dark.
-// Display:   title, countdown, live score, final score + best of session.
-//
-// Estimated flash cost: ~1.5 KB program space (with FastLED already linked).
-// ============================================================================
+/*
+ * WHACK-A-MOLE
+ *
+ * 30 seconds of chaos: a "mole" pops up on a random key (orange glow) and
+ * vanishes faster and faster as your score climbs. Hit it before it escapes:
+ * +1 point. Hit a dark key: -1 point (never below zero). Occasionally a
+ * golden "bonus mole" appears and is worth 3 points.
+ *
+ * Controls:  ENTER     - start the 30 s round
+ *            any key   - whack (mole or miss)
+ * LEDs:      orange mole, gold bonus mole, everything else dark.
+ * Display:   title, countdown, live score, final score + best of session.
+ *
+ * Estimated flash cost: ~1.5 KB program space (with FastLED already linked).
+ */
 
 #include "Games.h"
 #include "../../Keyboard.h"
@@ -94,7 +94,7 @@ private:
     void spawn(uint32_t nowMs) {
         _mole = static_cast<uint8_t>(random(0, Config::NUM_KEYS));
         _bonus = random(0, 8) == 0; // ~12% golden mole
-        // Moles get quicker as the score climbs: 900 ms down to 380 ms.
+        /* Moles get quicker as the score climbs: 900 ms down to 380 ms. */
         const uint16_t base = 900;
         const uint16_t drop = _score * 12;
         _moleUntilMs = nowMs + (drop > 520 ? 380 : base - drop);
@@ -113,8 +113,8 @@ private:
 
 WhackAMoleGame whackAMoleGame;
 
-} // namespace
+} /* namespace */
 
 Game *whackAMoleGameInstance() { return &whackAMoleGame; }
 
-#endif // GAME_WHACK_A_MOLE
+#endif /* GAME_WHACK_A_MOLE */

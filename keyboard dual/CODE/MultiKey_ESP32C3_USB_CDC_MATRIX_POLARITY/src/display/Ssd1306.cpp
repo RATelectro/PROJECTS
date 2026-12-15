@@ -5,22 +5,24 @@
 
 Ssd1306 Display;
 
-// Transport: hardware I2C through IoScheduler. The scheduler owns GPIO7/8,
-// switching them between the matrix scan and the I2C controller every slot,
-// and streams jobs (lists of command/data segments) in the I2C part of each
-// slot. This driver only decides *what* to send:
-//   - frames are double-buffered: drawing goes to _buffer, the transfer reads
-//     _shadow (what the panel shows), so a frame in flight never tears;
-//   - only the page range that changed is sent (static menus cost no bus
-//     time), plus a full refresh every OLED_FULL_REFRESH_MS that heals any
-//     GDDRAM glitch;
-//   - horizontal addressing with a column/page window, so one frame is one
-//     6-byte command segment + one splittable data segment.
-//
-// Reconnect handling: a job that fails (NACK on the address byte = panel
-// unplugged, cold or wedged) counts as a miss; 3 misses in a row declare the
-// panel offline, then the full init + GDDRAM clear is retried every 500 ms
-// until the panel answers. The scheduler does the 9-clock bus recovery.
+/*
+ * Transport: hardware I2C through IoScheduler. The scheduler owns GPIO7/8,
+ * switching them between the matrix scan and the I2C controller every slot,
+ * and streams jobs (lists of command/data segments) in the I2C part of each
+ * slot. This driver only decides *what* to send:
+ *   - frames are double-buffered: drawing goes to _buffer, the transfer reads
+ *     _shadow (what the panel shows), so a frame in flight never tears;
+ *   - only the page range that changed is sent (static menus cost no bus
+ *     time), plus a full refresh every OLED_FULL_REFRESH_MS that heals any
+ *     GDDRAM glitch;
+ *   - horizontal addressing with a column/page window, so one frame is one
+ *     6-byte command segment + one splittable data segment.
+ *
+ * Reconnect handling: a job that fails (NACK on the address byte = panel
+ * unplugged, cold or wedged) counts as a miss; 3 misses in a row declare the
+ * panel offline, then the full init + GDDRAM clear is retried every 500 ms
+ * until the panel answers. The scheduler does the 9-clock bus recovery.
+ */
 namespace {
 
 inline uint16_t bufferIndex(uint8_t x, uint8_t y) {
@@ -41,7 +43,7 @@ inline uint8_t bufferBit(uint8_t y) {
 constexpr uint8_t PAGES = Config::OLED_HEIGHT / 8;
 constexpr uint16_t PAGE_BYTES = Config::OLED_WIDTH;
 
-const uint8_t INIT_SEQUENCE[] = {
+constexpr uint8_t INIT_SEQUENCE[] = {
     0xAE,       // display off
     0xD5, 0x80, // clock divide
     0xA8, 0x3F, // multiplex 64
@@ -52,7 +54,7 @@ const uint8_t INIT_SEQUENCE[] = {
     0xA1,       // segment remap
     0xC8,       // COM scan dec
     0xDA, 0x12, // COM pins
-    0x81, 0xCF, // contrast
+    0x81, 0xCF, // contrast (patched with the saved value in submitInit)
     0xD9, 0xF1, // pre-charge
     0xDB, 0x40, // VCOMH level
     0xA4,       // resume RAM
@@ -60,22 +62,20 @@ const uint8_t INIT_SEQUENCE[] = {
     0xAF        // display on
 };
 
-} // namespace
+constexpr uint8_t INIT_CONTRAST_VALUE_INDEX = 17;
+static_assert(INIT_SEQUENCE[INIT_CONTRAST_VALUE_INDEX] == 0xCF, "unexpected SSD1306 init layout");
+
+} /* namespace */
 
 void Ssd1306::begin() {
-    // Pins, bus recovery and the I2C controller belong to IoScheduler, which
-    // must already be running. First init attempt once the panel has had
-    // 50 ms to power up; update() keeps retrying until it answers.
+    /*
+     * Pins, bus recovery and the I2C controller belong to IoScheduler, which
+     * must already be running. First init attempt once the panel has had
+     * 50 ms to power up; update() keeps retrying until it answers.
+     */
     clear();
     _offline = true;
     _initRetryMs = millis() + 50;
-}
-
-void Ssd1306::setBrightness(uint8_t brightness) {
-    // The SSD1306 has a contrast control register that can be used to adjust
-    // brightness. We need to send the command with the new contrast value.
-    static const uint8_t CONTRAST_CMD[] = {0x81, brightness};
-    queueCommands(CONTRAST_CMD, sizeof(CONTRAST_CMD));
 }
 
 void Ssd1306::queueCommands(const uint8_t *commands, uint8_t count) {
@@ -99,14 +99,34 @@ void Ssd1306::wake() {
     _nextFrameMs = millis();
 }
 
+void Ssd1306::setBrightness(uint8_t brightness) {
+    _contrast[1] = brightness;
+    for (uint8_t i = 0; i + 1 < _cmdQueueLen; ++i) {
+        if (_cmdQueue[i] == 0x81) {
+            _cmdQueue[i + 1] = brightness;
+            return;
+        }
+    }
+    /*
+     * Some compatible panels ignore a lone contrast command while displaying.
+     * Keep the transition in one I2C stream so the off period is only a few bytes.
+     */
+    const uint8_t update[] = {0xAE, 0x81, brightness, static_cast<uint8_t>(_asleep ? 0xAE : 0xAF)};
+    queueCommands(update, sizeof(update));
+}
+
 bool Ssd1306::submitInit() {
-    // Init stream, then wipe the whole GDDRAM so nothing from before a reset
-    // lingers: the shadow is zeroed and sent as one full frame.
+    /*
+     * Init stream, then wipe the whole GDDRAM so nothing from before a reset
+     * lingers: the shadow is zeroed and sent as one full frame.
+     */
     memset(_shadow, 0, sizeof(_shadow));
+    memcpy(_jobCommands, INIT_SEQUENCE, sizeof(INIT_SEQUENCE));
+    _jobCommands[INIT_CONTRAST_VALUE_INDEX] = _contrast[1];
     _window[0] = 0x21; _window[1] = 0; _window[2] = Config::OLED_WIDTH - 1;
     _window[3] = 0x22; _window[4] = 0; _window[5] = PAGES - 1;
     const I2cSegment segments[] = {
-        {0x00, INIT_SEQUENCE, sizeof(INIT_SEQUENCE), false},
+        {0x00, _jobCommands, sizeof(INIT_SEQUENCE), false},
         {0x00, _window, sizeof(_window), false},
         {0x40, _shadow, sizeof(_shadow), true},
     };
@@ -166,7 +186,7 @@ void Ssd1306::finishJob(bool ok, uint32_t now) {
     if (job == JOB_INIT) return; // still offline; retried at _initRetryMs
     _forceFull = true;           // panel content unknown now
     if (++_nacks >= 3) {
-        // Several jobs went unanswered: unplugged, power-cycled or wedged.
+        /* Several jobs went unanswered: unplugged, power-cycled or wedged. */
         _offline = true;
         _nacks = 0;
         _initRetryMs = now + 500;
@@ -273,7 +293,7 @@ void Ssd1306::blit(int16_t x, int16_t y, uint8_t w, uint8_t h, const uint8_t *ro
     }
 }
 
-// UI glyphs on control codes 1..7 (see GLYPH_* in Ssd1306.h), same 4x6 cell.
+/* UI glyphs on control codes 1..7 (see GLYPH_* in Ssd1306.h), same 4x6 cell. */
 static const uint8_t UI_GLYPHS[7][6] = {
     { 0x6, 0xF, 0x6, 0x6, 0x6, 0x0 }, // 1 up arrow
     { 0x6, 0x6, 0x6, 0xF, 0x6, 0x0 }, // 2 down arrow

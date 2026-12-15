@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:,">
 <title>MultiKey Configurator</title>
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body class="offline">
 
@@ -85,7 +85,7 @@
         <span id="dirty-status" class="dirty-status"></span>
       </div>
       <div class="hint">“Apply” writes the changed layers to the keyboard and saves them to flash.
-        A full backup of the previous keymap is created automatically first (see Backups tab).</div>
+        A full configuration backup is created automatically first (see Backups tab).</div>
     </div>
   </section>
 
@@ -178,9 +178,20 @@
         Keymap tab to flash it (a backup is created automatically).</div>
       <div id="preset-list" class="list"></div>
     </div>
+    <div class="card needs-conn">
+      <h2>Firmware presets</h2>
+      <div class="row wrap">
+        <button id="btn-fw-presets-read" class="btn">Read slot status</button>
+      </div>
+      <div id="fw-preset-slots"></div>
+      <div class="hint">These six slots are stored in the keyboard. They contain global device settings
+        and global LED settings, including custom per-key colours. They do not contain keymaps,
+        per-layer LED settings, gradient palettes, OLED brightness, output timing, keypress colours,
+        fixed palettes, or picker effects.</div>
+    </div>
   </section>
 
-  <!-- ================= Globals (firmware 3.0) ================= -->
+  <!-- ================= Globals (protocol 2) ================= -->
   <section id="tab-globals" class="tab-page">
     <div class="card">
       <h2>Device settings</h2>
@@ -207,8 +218,15 @@
         <label class="field">OLED sleep timeout (s, 0 = never)
           <input id="g-oledsleep" type="number" min="0" max="3600" step="5">
         </label>
+        <label class="field">OLED brightness (0-255)
+          <input id="g-oledbright" type="number" min="0" max="255" step="1">
+        </label>
         <label class="field">Boot menu
           <select id="g-bootmenu"><option value="0">OFF</option><option value="1">ON</option></select>
+        </label>
+        <label class="field" title="Hold all four corner keys for 0.8 s in keyboard mode to open the OLED menu">
+          Corner hold opens menu
+          <select id="g-menuhold"><option value="0">OFF</option><option value="1">ON</option></select>
         </label>
         <label class="field">Boot menu time (ms, min 1000)
           <input id="g-boottime" type="number" min="1000" max="65535" step="250">
@@ -228,7 +246,7 @@
             <option value="5">Slave 5</option>
           </select>
         </label>
-        <label class="field">Multikey layout mode (stored with keymap)
+        <label class="field">Multikey layout mode (device global)
           <input id="g-mklayout" type="number" min="0" max="255" step="1">
         </label>
         <label class="field check"><input id="g-savechanges" type="checkbox"> Save slave config changes to master</label>
@@ -244,9 +262,9 @@
     </div>
 
     <div class="card">
-      <h2>Global LED (firmware 3.0)</h2>
+      <h2>Global LED (protocol 2)</h2>
       <div class="hint">The brightness fader is nonlinear (gamma) for precise control of low
-        levels. Per-layer settings are stored inside the keymap and move with presets.</div>
+        levels. Per-layer settings are stored in the keyboard keymap and included in full backups.</div>
       <div class="row wrap">
         <button id="btn-led3-read" class="btn needs-conn">Read from keyboard</button>
         <button id="btn-led3-write" class="btn primary needs-conn">Write to keyboard</button>
@@ -265,10 +283,10 @@
             <option value="9">DIFFERENCE</option>
           </select>
         </label>
-        <label class="field">Animation processing rate (strip refresh is always 400 Hz)
+        <label class="field">Animation processing rate (independent of DMA strip refresh)
           <select id="l3-rate">
-            <option value="100">100 fps (2-bit dithering)</option>
-            <option value="50">50 fps (3-bit dithering, smoother at low brightness)</option>
+            <option value="100">100 fps</option>
+            <option value="50">50 fps (more time for temporal dithering)</option>
           </select>
         </label>
         <label class="field">Temporal dithering (finer low-brightness steps)
@@ -285,6 +303,7 @@
         <label class="field">Dither minimum level (darker levels are rounded, not dithered)
           <input id="l3-dither-min" type="number" min="0" max="8" step="1">
         </label>
+        <span id="l3-effective-bits" class="hint">Active dithering not read yet</span>
         <label class="field">Strip refresh clock
           <select id="l3-clock">
             <option value="MAX">MAX (~740 Hz, evenly spaced)</option>
@@ -356,11 +375,16 @@
       <div class="row wrap">
         <label class="field">Palette <select id="pal-index"></select></label>
         <button id="btn-pal-read" class="btn needs-conn">Read</button>
+        <button id="btn-pal-add" class="btn small">Add stop</button>
+        <button id="btn-pal-delete" class="btn small">Delete last</button>
+        <button id="btn-pal-clear" class="btn small danger">Clear</button>
         <button id="btn-pal-write" class="btn primary needs-conn">Write all stops</button>
+        <span id="pal-count" class="mono"></span>
       </div>
       <div id="pal-stops" class="row wrap"></div>
-      <div class="hint">Stops crossfade across the 0-255 palette position. Changes are written
-        into the keyboard keymap (presets and backups include them).</div>
+      <div class="hint">Stops are evenly spaced across the 0-255 palette position. Empty palettes and
+        2-8 stop palettes are supported. Full backups include palettes; browser keymap presets only
+        contain key assignments and layer metadata.</div>
     </div>
 
     <div class="card">
@@ -399,9 +423,11 @@
   <section id="tab-backups" class="tab-page">
     <div class="card">
       <h2>Backups</h2>
-      <div class="hint">Before every flash, the current keymap is dumped from the keyboard and stored
-        here. Up to <b>100</b> backups are kept; the oldest are removed automatically. Restore writes
-        a backup straight back to the keyboard (the current state is backed up first).</div>
+      <div class="hint">Before every flash, the complete current configuration is read from the keyboard
+        and stored here: keymaps, LED settings (including custom colours), per-layer LED, palettes,
+        device/OLED settings, fixed palettes, and picker effects. Up to <b>100</b> backups are kept;
+        the oldest are removed automatically. Restore writes the full configuration back (the current
+        state is backed up first).</div>
       <div class="row wrap">
         <span id="backup-count" class="dirty-status"></span>
         <button id="btn-backups-export" class="btn">Export all…</button>
@@ -440,8 +466,8 @@
 <div id="modal-root"></div>
 <div id="toast-root"></div>
 
-<script src="js/protocol.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
-<script src="js/globals.js?v=3"></script>
+<script src="js/protocol.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
+<script src="js/globals.js?v=4"></script>
 </body>
 </html>

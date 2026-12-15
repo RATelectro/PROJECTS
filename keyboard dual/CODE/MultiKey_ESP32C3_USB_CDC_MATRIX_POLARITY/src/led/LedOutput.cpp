@@ -4,16 +4,18 @@
 #include <esp_random.h>
 #include <string.h>
 
-// Grid clock: each processed frame is 400/rate = 4 or 8 subframes.
+/* Grid clock: each processed frame is 400/rate = 4 or 8 subframes. */
 static_assert(Config::LED_SUBFRAME_HZ == 400, "LedOutput grid mode assumes 400 Hz subframes");
 
 namespace {
 
-// FastLED TypicalLEDStrip (0xFFB0F0), applied in GRB channel order.
+/* FastLED TypicalLEDStrip (0xFFB0F0), applied in GRB channel order. */
 constexpr uint8_t CORRECTION_GRB[3] = {0xB0, 0xFF, 0xF0};
 
-// Bit-reversed subframe ranks per fraction width: the ON subframes of a
-// fraction q are those with rank < q, which spreads them evenly.
+/*
+ * Bit-reversed subframe ranks per fraction width: the ON subframes of a
+ * fraction q are those with rank < q, which spreads them evenly.
+ */
 constexpr uint8_t RANKS[5][16] = {
     {0},
     {0, 1},
@@ -22,7 +24,7 @@ constexpr uint8_t RANKS[5][16] = {
     {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15},
 };
 
-// Approximate subframe rates, used to pick "auto" dither bits.
+/* Approximate subframe rates, used to pick "auto" dither bits. */
 constexpr uint32_t GRID_SUBFRAME_HZ = 400;
 constexpr uint32_t MAX_SUBFRAME_HZ = 720; // 1.05 ms data + 0.3 ms reset + jitter + driver gap
 constexpr uint32_t AUTO_MIN_FLICKER_HZ = 150;
@@ -31,10 +33,10 @@ void taskEntry(void *arg) {
     static_cast<LedOutput *>(arg)->taskLoop();
 }
 
-} // namespace
+} /* namespace */
 
 bool LedOutput::begin() {
-    // 4 SPI bits per WS2812 bit, MSB first: 1 -> 1100, 0 -> 1000.
+    /* 4 SPI bits per WS2812 bit, MSB first: 1 -> 1100, 0 -> 1000. */
     for (uint16_t value = 0; value < 256; ++value) {
         uint32_t bits = 0;
         for (int8_t bit = 7; bit >= 0; --bit) {
@@ -43,7 +45,7 @@ bool LedOutput::begin() {
         _lut[value] = bits;
     }
     for (uint16_t c = 0; c < CHANNELS; ++c) {
-        // Decorrelate neighbours: different phase per LED and per channel.
+        /* Decorrelate neighbours: different phase per LED and per channel. */
         _phase[c] = static_cast<uint8_t>((c * 5 + (c / 3) * 3) & 15);
     }
 
@@ -71,7 +73,7 @@ bool LedOutput::begin() {
     dev.flags = SPI_DEVICE_NO_DUMMY;
     if (spi_bus_add_device(SPI2_HOST, &dev, &_dev) != ESP_OK) return false;
 
-    // Above the Arduino loop (1), well below the BLE stack.
+    /* Above the Arduino loop (1), well below the BLE stack. */
     if (xTaskCreate(taskEntry, "ledout", 3072, this, 5, &_task) != pdPASS) return false;
     IoSched.setLedTask(_task);
     return true;
@@ -101,7 +103,7 @@ bool LedOutput::publish(const CRGB *strip, uint8_t brightness) {
     if (_pending.load()) return false;
     uint16_t *out = _target[_readIndex ^ 1];
 
-    // Per-channel 8.8 scale = correction * brightness / 255^2, as 0..65536.
+    /* Per-channel 8.8 scale = correction * brightness / 255^2, as 0..65536. */
     uint32_t scale[3];
     for (uint8_t ch = 0; ch < 3; ++ch) {
         const uint32_t factor = static_cast<uint32_t>(CORRECTION_GRB[ch]) * brightness; // <= 65025
@@ -138,7 +140,7 @@ void LedOutput::frameParameters(bool maxClock, uint8_t &perFrame, uint8_t &bits)
         bits = wanted < maxBits ? wanted : maxBits;
         return;
     }
-    // Auto: as many bits as keep the slowest dither component >= 150 Hz.
+    /* Auto: as many bits as keep the slowest dither component >= 150 Hz. */
     const uint32_t rate = maxClock ? MAX_SUBFRAME_HZ : GRID_SUBFRAME_HZ;
     bits = 1;
     while (bits < maxBits && (rate >> (bits + 1)) >= AUTO_MIN_FLICKER_HZ) ++bits;
@@ -153,13 +155,15 @@ void LedOutput::latch(uint8_t fractionBits, uint8_t ditherMin) {
     const uint8_t mask = static_cast<uint8_t>((1U << fractionBits) - 1U);
     const uint16_t half = static_cast<uint16_t>(0x80U >> fractionBits);
     for (uint16_t c = 0; c < CHANNELS; ++c) {
-        // Round the 8.8 value to 8.fractionBits.
+        /* Round the 8.8 value to 8.fractionBits. */
         const uint32_t v = (static_cast<uint32_t>(in[c]) + half) >> (8 - fractionBits);
         uint32_t base = v >> fractionBits;
         uint8_t frac = static_cast<uint8_t>(v & mask);
         if (frac != 0 && base < ditherMin) {
-            // Darkest levels: a 0<->1 (or 1<->2) toggle is a 100 % (50 %)
-            // brightness modulation; round instead of dithering.
+            /*
+             * Darkest levels: a 0<->1 (or 1<->2) toggle is a 100 % (50 %)
+             * brightness modulation; round instead of dithering.
+             */
             if (frac >= (1U << fractionBits) / 2) ++base;
             frac = 0;
         }
@@ -214,8 +218,10 @@ void LedOutput::taskLoop() {
             ulTaskNotifyTake(pdTRUE, 0); // grid ticks are not used: the DMA paces us
         } else {
             drainQueue();
-            // 400 Hz from the IoScheduler; the timeout keeps the LEDs alive at
-            // ~50 Hz should the scheduler ever stall.
+            /*
+             * 400 Hz from the IoScheduler; the timeout keeps the LEDs alive at
+             * ~50 Hz should the scheduler ever stall.
+             */
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
         }
 
@@ -237,8 +243,10 @@ void LedOutput::taskLoop() {
         ++_subframe;
 
         if (!maxClock) {
-            // Grid: unchanged subframes are skipped (the WS2812s hold their
-            // PWM), apart from a periodic refresh that heals any glitch.
+            /*
+             * Grid: unchanged subframes are skipped (the WS2812s hold their
+             * PWM), apart from a periodic refresh that heals any glitch.
+             */
             if (memcmp(_current, _lastSent, CHANNELS) != 0 || ++_sinceSend >= RESEND_EVERY) {
                 const uint16_t length = encode(_dma[0], GRID_TRAIL_BYTES);
                 _trans[0] = {};
@@ -252,8 +260,10 @@ void LedOutput::taskLoop() {
             continue;
         }
 
-        // MAX: back-to-back, double-buffered. Wait until the buffer we are
-        // about to fill is off the wire (the other one is transmitting now).
+        /*
+         * MAX: back-to-back, double-buffered. Wait until the buffer we are
+         * about to fill is off the wire (the other one is transmitting now).
+         */
         const uint8_t b = _nextBuffer;
         while (_queued[b]) {
             spi_transaction_t *done = nullptr;
@@ -262,8 +272,10 @@ void LedOutput::taskLoop() {
                 if (done == &_trans[i]) _queued[i] = false;
             }
         }
-        // The trailing low is the WS2812 reset; a random extension breaks
-        // any fixed phase relation with the LEDs' internal PWM clocks.
+        /*
+         * The trailing low is the WS2812 reset; a random extension breaks
+         * any fixed phase relation with the LEDs' internal PWM clocks.
+         */
         const uint16_t trail = static_cast<uint16_t>(
             RESET_BYTES + (_jitter.load() ? esp_random() % (JITTER_MAX_BYTES + 1) : 0));
         const uint16_t length = encode(_dma[b], trail);

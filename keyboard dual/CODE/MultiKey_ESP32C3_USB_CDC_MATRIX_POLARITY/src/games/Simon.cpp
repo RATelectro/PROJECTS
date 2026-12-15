@@ -1,18 +1,18 @@
-// ============================================================================
-// SIMON
-//
-// Memory game: the 7x5 matrix is split into four coloured zones (green, red,
-// yellow, blue). The game flashes a growing sequence of zones; repeat it by
-// pressing any key inside the lit zone. One mistake ends the run. The best
-// streak is kept for the session.
-//
-// Controls:  ENTER        - start the game
-//            any zone key - repeat the shown sequence
-// LEDs:      whole zones light up in their colour while flashing/pressed.
-// Display:   title, round counter, WATCH/REPEAT prompts, best streak.
-//
-// Estimated flash cost: ~2 KB program space (with FastLED already linked).
-// ============================================================================
+/*
+ * SIMON
+ *
+ * Memory game: the 7x5 matrix is split into four coloured zones (green, red,
+ * yellow, blue). The game flashes a growing sequence of zones; repeat it by
+ * pressing any key inside the lit zone. One mistake ends the run. The best
+ * streak is kept for the session.
+ *
+ * Controls:  ENTER        - start the game
+ *            any zone key - repeat the shown sequence
+ * LEDs:      whole zones light up in their colour while flashing/pressed.
+ * Display:   title, round counter, WATCH/REPEAT prompts, best streak.
+ *
+ * Estimated flash cost: ~2 KB program space (with FastLED already linked).
+ */
 
 #include "Games.h"
 #include "../../Keyboard.h"
@@ -144,8 +144,8 @@ private:
 
 SimonGame simonGame;
 
-} // namespace
+} /* namespace */
 
 Game *simonGameInstance() { return &simonGame; }
 
-#endif // GAME_SIMON
+#endif /* GAME_SIMON */

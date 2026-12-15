@@ -14,6 +14,8 @@ const char *LED_OUT_KEY = "ledout";
 const char *SWATCH_KEY = "swatch";
 const char *UI_KEY = "uicfg";
 const char *KP_COLOR_KEY = "kpcolor";
+const char *OLED_KEY = "oledcfg";
+constexpr uint32_t OLED_MAGIC = 0x4D4B4F42UL; // "MKOB"
 constexpr uint32_t KP_COLOR_MAGIC = 0x4D4B4B43UL; // "MKKC"
 constexpr uint32_t SWATCH_MAGIC = 0x4D4B5357UL; // "MKSW"
 constexpr uint32_t UI_MAGIC = 0x4D4B5549UL;     // "MKUI"
@@ -86,7 +88,7 @@ bool getBlob(Preferences &preferences, const char *key, uint32_t magic,
     return true;
 }
 
-} // namespace
+} /* namespace */
 
 bool KeymapStore::begin() {
     return _preferences.begin(Config::NVS_NAMESPACE, false);
@@ -125,7 +127,7 @@ bool KeymapStore::valid(const KeymapData &data) const {
 }
 
 bool KeymapStore::upgradeV2(KeymapData &data) const {
-    // Version 2 blobs end right before layerLed; sanity-check the old header.
+    /* Version 2 blobs end right before layerLed; sanity-check the old header. */
     if (data.magic != MAGIC || data.layerCount == 0 ||
         data.layerCount > Config::MAX_LAYERS || data.baseLayer >= data.layerCount) {
         return false;
@@ -143,7 +145,7 @@ bool KeymapStore::readSlot(uint8_t slot, KeymapData &out) {
     const size_t length = _preferences.getBytesLength(slotKey(slot));
     if (length != sizeof(KeymapData)) {
         if (length == offsetof(KeymapData, layerLed)) {
-            // Migrate a v2 slot in place.
+            /* Migrate a v2 slot in place. */
             if (_preferences.getBytes(slotKey(slot), &out, length) != length) return false;
             if (!upgradeV2(out)) return false;
             _migrate = out; // save() reuses _candidate, which may be `out`
@@ -264,6 +266,14 @@ bool KeymapStore::loadKeypressColor(KeypressColorSettings &out) {
     return getBlob(_preferences, KP_COLOR_KEY, KP_COLOR_MAGIC, 1, out);
 }
 
+bool KeymapStore::saveOled(const OledSettings &settings) {
+    return putBlob(_preferences, OLED_KEY, OLED_MAGIC, 1, settings);
+}
+
+bool KeymapStore::loadOled(OledSettings &out) {
+    return getBlob(_preferences, OLED_KEY, OLED_MAGIC, 1, out);
+}
+
 bool KeymapStore::saveGlobal(const GlobalSettings &settings) {
     return putBlob(_preferences, GLOBAL_KEY, GLOBAL_MAGIC, GLOBAL_VERSION, settings);
 }
@@ -290,8 +300,10 @@ bool KeymapStore::presetExists(uint8_t slot) const {
     if (slot >= MULTIKEY_SLOT_COUNT) return false;
     char key[6];
     presetKey(slot, key);
-    // Blob header is 12 bytes; just probe with a minimal header read.
-    // Preferences::getBytes() is non-const, hence the cast.
+    /*
+     * Blob header is 12 bytes; just probe with a minimal header read.
+     * Preferences::getBytes() is non-const, hence the cast.
+     */
     struct Header { uint32_t magic; uint16_t version; uint16_t reserved; } header;
     return const_cast<Preferences &>(_preferences)
                    .getBytes(key, &header, sizeof(header)) == sizeof(header) &&

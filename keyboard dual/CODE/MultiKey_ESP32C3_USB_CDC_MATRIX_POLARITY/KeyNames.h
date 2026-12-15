@@ -3,9 +3,11 @@
 #include <Arduino.h>
 #include "Settings.h"
 
-// Display labels for HID usages used by the on-device key editor.
-// RU labels show the Russian layout legend at the same physical position
-// (HID usages are layout-independent).
+/*
+ * Display labels for HID usages used by the on-device key editor.
+ * RU labels show the Russian layout legend at the same physical position
+ * (HID usages are layout-independent).
+ */
 
 struct KeyNameEntry {
     uint8_t usage;

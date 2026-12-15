@@ -10,7 +10,7 @@
 
 namespace {
 
-// Link protocol opcodes.
+/* Link protocol opcodes. */
 constexpr uint8_t OP_KEY = 0x4B;        // slave -> master: key event
 constexpr uint8_t OP_CFG_CHUNK = 0x63;  // 'c' master -> slave: config chunk
 constexpr uint8_t OP_SAVE_CHUNK = 0x73; // 's' slave -> master: config save
@@ -25,10 +25,9 @@ esp_power_level_t powerLevel(uint8_t index) {
     return levels[index > 7 ? 4 : index];
 }
 
-} // namespace
+} /* namespace */
 
-// ---------------------------------------------------------------------------
-// BLE callback adapters
+/* BLE callback adapters */
 
 class LinkClientCallbacks : public BLEClientCallbacks {
 public:
@@ -79,7 +78,7 @@ private:
     LinkBle &_link;
 };
 
-// ---------------------------------------------------------------------------
+/* --------------------------------------------------------------------------- */
 
 void LinkBle::begin(MultiKey &keyboard) {
     _kbd = &keyboard;
@@ -88,7 +87,7 @@ void LinkBle::begin(MultiKey &keyboard) {
     BLEServer *server = _kbd->hid().server();
     if (server == nullptr) return;
 
-    // Slave-side link service (master connects to it) plus the COM port.
+    /* Slave-side link service (master connects to it) plus the COM port. */
     BLEService *link = server->createService(Config::LINK_SERVICE_UUID);
     _linkTx = link->createCharacteristic(Config::LINK_TX_UUID,
         BLECharacteristic::PROPERTY_NOTIFY);
@@ -135,7 +134,7 @@ uint8_t LinkBle::connectedSlaves() const {
 
 void LinkBle::update() {
     if (_kbd == nullptr || !isMaster()) return;
-    // Keep looking for unconnected slaves.
+    /* Keep looking for unconnected slaves. */
     bool freeSlot = false;
     for (uint8_t i = 0; i < Config::MULTIKEY_MAX_SLAVES; ++i) {
         if (!_slaves[i].connected && _clients[i] == nullptr) { freeSlot = true; break; }
@@ -160,8 +159,7 @@ void LinkBle::update() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Master side
+/* Master side */
 
 void LinkBle::onScanResult(BLEAdvertisedDevice &device) {
     if (!device.haveName()) return;
@@ -256,7 +254,7 @@ void LinkBle::onSlaveNotify(uint8_t index, const uint8_t *data, size_t length) {
     }
 
     if (data[0] == OP_SAVE_CHUNK && length >= 2) {
-        // Reassemble a MultikeySlotBlob from 48-byte chunks.
+        /* Reassemble a MultikeySlotBlob from 48-byte chunks. */
         static uint8_t rxBuffer[sizeof(MultikeySlotBlob)];
         static int16_t rxOffset = -1;
         const uint8_t seq = data[1];
@@ -308,8 +306,7 @@ void LinkBle::pushConfig() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Slave side
+/* Slave side */
 
 void LinkBle::onKeyEvent(uint8_t usage, uint8_t modifiers, bool pressed) {
     if (_kbd == nullptr || !isSlave() || _linkTx == nullptr) return;
@@ -346,8 +343,7 @@ void LinkBle::onLinkRxWrite(const uint8_t *data, size_t length) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// COM port bridge
+/* COM port bridge */
 
 void LinkBle::onComSubscribe(bool subscribed) {
     _comSubscribed = subscribed;

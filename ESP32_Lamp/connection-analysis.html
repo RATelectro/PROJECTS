@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32 Lamp BLE connection & OTA audit</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#141e30;--panel2:#1b2940;--text:#eaf2ff;--muted:#9fb0c8;--line:#33465f;--blue:#65b5ff;--green:#54d69b;--amber:#ffca66;--red:#ff7b86;--purple:#bca4ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.58 system-ui,-apple-system,"Segoe UI",sans-serif}main{max-width:1200px;margin:auto;padding:28px 18px 70px}h1{font-size:2rem;line-height:1.15;margin:0 0 10px}h2{margin:38px 0 12px;font-size:1.35rem;color:var(--blue);border-bottom:1px solid var(--line);padding-bottom:7px}h3{margin:24px 0 8px;font-size:1.05rem;color:#c7dcff}p{margin:8px 0}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;color:#b8d8ff}pre{background:#09101c;border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto;color:#d4e6ff;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}.muted{color:var(--muted)}.hero{padding:24px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(135deg,#182b47,#111a2b)}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.grid.two{grid-template-columns:repeat(2,1fr)}.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:15px}.card strong{display:block;margin-bottom:5px;color:#fff}.card p{margin:0;color:var(--muted)}table{width:100%;border-collapse:collapse;margin:12px 0;background:var(--panel);border-radius:10px;overflow:hidden}th,td{text-align:left;vertical-align:top;padding:10px;border-bottom:1px solid var(--line)}th{background:var(--panel2);color:#c8dcfa;font-weight:600}tr:last-child td{border-bottom:0}.tag{display:inline-block;border-radius:20px;padding:2px 8px;font-size:.76rem;font-weight:650}.ok{background:#173f35;color:var(--green)}.warn{background:#493b1c;color:var(--amber)}.bad{background:#49232a;color:var(--red)}.info{background:#203956;color:var(--blue)}.note,.critical,.recommend{border-left:4px solid var(--blue);padding:12px 15px;background:var(--panel);border-radius:0 10px 10px 0;margin:14px 0}.critical{border-color:var(--red)}.recommend{border-color:var(--green)}ol>li,ul>li{margin:7px 0}.steps{counter-reset:step;list-style:none;padding:0}.steps>li{position:relative;padding:10px 10px 10px 48px;background:var(--panel);border-bottom:1px solid var(--line);counter-increment:step}.steps>li:before{content:counter(step);position:absolute;left:12px;top:12px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#24538a;color:white;font-weight:700}.steps>li:first-child{border-radius:10px 10px 0 0}.steps>li:last-child{border-bottom:0;border-radius:0 0 10px 10px}.flow{text-align:center;color:var(--muted);padding:10px}.pill{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:4px;color:#dceaff}.arrow{color:var(--blue);font-size:1.2rem;padding:0 6px}.small{font-size:.88rem}.footer{margin-top:36px;color:var(--muted);font-size:.86rem;border-top:1px solid var(--line);padding-top:14px}@media(max-width:820px){.grid,.grid.two{grid-template-columns:1fr}td,th{padding:8px;font-size:.88rem}h1{font-size:1.6rem}main{padding:16px 10px 50px}}
+</style>
+</head>
+<body><main>
+<section class="hero">
+  <h1>ESP32 Lamp BLE connection & OTA audit</h1>
+  <p class="muted">Firmware 1.3.3 and the current Web Bluetooth client — connection state machines, timing, backpressure, likely bugs, and why 1.2.1 could feel more stable.</p>
+  <div class="grid" style="margin-top:18px">
+    <div class="card"><strong><span class="tag warn">0x208</span></strong><p>BLE supervision timeout. The peer did not maintain the link in time; it is not proof of an intentional disconnect.</p></div>
+    <div class="card"><strong><span class="tag info">1.2.1 vs 1.3.3</span></strong><p>Older flow control and no link eviction could reduce churn. Newer OTA bursts and nonblocking writes trade stability for speed.</p></div>
+    <div class="card"><strong><span class="tag bad">Compressed OTA</span></strong><p>The same binary is not the problem. Native DEFLATE tests pass, so investigate the first device-side error, OTA state, and flash writes.</p></div>
+  </div>
+</section>
+
+<h2>1. Executive assessment</h2>
+<p>The firmware has two different connection roles at once: every node is a BLE <strong>server/peripheral</strong> for incoming links and a BLE <strong>client/central</strong> for outgoing mesh links. The PC is another incoming central. With three total link slots, connection management, service discovery, scanning, Wi-Fi coexistence, and OTA traffic all affect each other.</p>
+<div class="critical"><strong>Most likely stability drivers:</strong> control events can be dropped silently, incoming-link eviction can race a PC handshake, flooded responses create radio bursts, Wi-Fi retries disturb BLE timing, and some newer writes removed backpressure without adding equivalent flow control.</div>
+<div class="note"><strong>Do not confuse the two meanings of “slot.”</strong> The three BLE <em>link slots</em> limit concurrent connections. The OTA <em>sliding window</em> is only a batch of messages sent before waiting for an offset acknowledgement; it does not allocate connections.</div>
+
+<h2>2. What happens when connections are made</h2>
+<h3>2.1 Node boot and mesh discovery</h3>
+<ol class="steps">
+<li>The node loads NVS, initializes NimBLE, creates the mesh service, RX (write) and TX (notify) characteristics, starts scanning and advertising.</li>
+<li>Other nodes are recognized from the <code>Lamp-*</code> name and manufacturer data: ID, boot nonce, assigned/candidate flag, address type, and RSSI.</li>
+<li>Unassigned nodes advertise candidate IDs and use nonce-based conflict resolution. Stored duplicate IDs can also be repaired.</li>
+<li>After the startup delay, a node may initiate an outgoing connection to a neighbor. Nonce comparison avoids both nodes initiating simultaneously.</li>
+<li>The outgoing client connects, discovers the service, subscribes to remote TX notifications, allocates a link, and sends <code>HELLO</code>. The remote incoming link learns the peer ID from that message.</li>
+</ol>
+<h3>2.2 PC/Web Bluetooth connection</h3>
+<ol class="steps">
+<li>Chrome requests a device with the 128-bit mesh service UUID. Visibility in the chooser only proves advertising works—not that a link slot is available.</li>
+<li>The browser connects GATT, gets RX/TX characteristics, enables notifications, then writes <code>WEB_HELLO</code>. Connection setup is retried up to three times.</li>
+<li>The node marks that incoming link as a web link and returns its configuration. The browser learns the <strong>Bluetooth bridge ID</strong>; this is separate from the user-selected Wi-Fi master.</li>
+<li>The browser broadcasts <code>GET_CONFIG</code> and <code>GET_NEIGHBORS</code>. Every reachable node can answer through the flooded mesh, producing an initial response burst.</li>
+<li>The browser sends subsequent configuration and OTA requests through a single operation queue, preventing overlapping GATT operations on the PC.</li>
+</ol>
+<h3>2.3 Incoming-link eviction (introduced after 1.2.1)</h3>
+<p>When all three slots are occupied, the node disconnects the oldest non-web link, preferring an outgoing client. This prevents immediate PC rejection, but has two costs:</p>
+<ul>
+<li>It deliberately creates mesh churn and a fresh series of HELLO/reconnect packets.</li>
+<li>A new incoming PC link starts as <code>web=false</code> until <code>WEB_HELLO</code> arrives. If no outgoing link can be evicted, another incoming connection can evict the PC during that handshake window. A grace period would be safer.</li>
+</ol>
+
+<h2>3. Timing and packet budget</h2>
+<table>
+<thead><tr><th>Item</th><th>Current value</th><th>Meaning / risk</th></tr></thead><tbody>
+<tr><td>Scan interval / window</td><td><code>200 / 60 ms</code></td><td>Approximately 30% scan duty cycle. Lower duty helps links but slows neighbor discovery.</td></tr>
+<tr><td>Connection interval</td><td><code>24–48</code> units</td><td>30–60 ms between connection events. Each unit is 1.25 ms.</td></tr>
+<tr><td>Supervision timeout</td><td><code>1000</code> units</td><td>10 seconds in current firmware; <code>0x208</code> means this expired. Older firmware used 6 seconds.</td></tr>
+<tr><td>Outgoing connect cap</td><td><code>2000 ms</code></td><td>Synchronous connection establishment is capped, but service discovery can still take additional time.</td></tr>
+<tr><td>Reconnect spacing</td><td><code>10000 ms</code></td><td>Limits repeated radio churn but delays healing.</td></tr>
+<tr><td>Mesh start delay</td><td><code>9000 ms</code></td><td>Initial outgoing attempts are deferred during early ID negotiation.</td></tr>
+<tr><td>Heartbeats</td><td><code>5000 ms</code></td><td>Each node floods a heartbeat. Large meshes multiply traffic.</td></tr>
+<tr><td>Time sync</td><td><code>2000 ms</code></td><td>Root broadcasts microsecond time; forwarding and correction continue during normal operation.</td></tr>
+<tr><td>Neighbor timeout</td><td><code>20000 ms</code></td><td>Old neighbors stop affecting elections and sequential-animation rank.</td></tr>
+<tr><td>Animation frame</td><td><code>20 ms</code></td><td>50 fps task with SPI/DMA; independent of the main BLE loop.</td></tr>
+<tr><td>Per-link / per-chunk delay</td><td><code>2 ms</code></td><td>Small but additive across flooded messages and fragments.</td></tr>
+<tr><td>Fast no-response pacing</td><td><code>2 ms</code></td><td>Added between fast OTA fragments to reduce radio pressure.</td></tr>
+<tr><td>Browser config poll</td><td><code>5000 ms</code></td><td>Paused during OTA and configuration operations.</td></tr>
+<tr><td>Wi-Fi STA retry</td><td><code>30000 ms</code></td><td>A failed network causes repeated disconnect/begin cycles that can disrupt BLE.</td></tr>
+<tr><td>OTA inactivity timeout</td><td><code>120000 ms</code></td><td>Aborts the current session; resume works only with matching metadata.</td></tr>
+<tr><td>Browser request timeout</td><td><code>4.5–12 s</code></td><td>Retries use a new sequence number, avoiding duplicate-cache suppression.</td></tr>
+<tr><td>Reassembly pruning</td><td><code>30 s</code></td><td>Incomplete browser-side fragmented messages expire.</td></tr>
+</tbody></table>
+
+<h2>4. Blocking and nonblocking operations</h2>
+<table>
+<thead><tr><th>Operation</th><th>Behavior</th><th>Consequence</th></tr></thead><tbody>
+<tr><td>Outgoing <code>client->connect()</code></td><td><span class="tag warn">Blocking</span></td><td>Up to 2 seconds, plus service discovery. Not fully asynchronous despite the shorter cap.</td></tr>
+<tr><td>Service discovery / subscription</td><td><span class="tag warn">Can block</span></td><td>Still occurs on the main loop. Cached attributes help reconnects.</td></tr>
+<tr><td>Mesh <code>writeValue(..., false)</code></td><td><span class="tag info">Nonblocking</span></td><td>Avoids waiting for a GATT response, but return values are ignored and there is less backpressure.</td></tr>
+<tr><td>Server <code>notify()</code></td><td><span class="tag info">Nonblocking call</span></td><td>Notifications can fail or be dropped without the application noticing.</td></tr>
+<tr><td>Browser configuration writes</td><td><span class="tag warn">Awaited</span></td><td>JS serializes operations and waits for request responses or timeouts.</td></tr>
+<tr><td>Fast OTA data writes</td><td><span class="tag info">No GATT response</span></td><td>Higher throughput, but relies entirely on application offset ACKs, retries, and CRC.</td></tr>
+<tr><td>OTA final message in a window</td><td><span class="tag warn">Awaited</span></td><td>The last offset ACK confirms progress for the entire window.</td></tr>
+<tr><td>DEFLATE / flash writes</td><td><span class="tag warn">Blocking main loop</span></td><td>Streaming uses a 32 KB dictionary, not full-image RAM. Flash and decoder errors can abort OTA.</td></tr>
+<tr><td>Animation SPI DMA</td><td><span class="tag ok">Async task + DMA</span></td><td>Not the primary BLE bottleneck; previous transaction is joined before the next frame.</td></tr>
+<tr><td>Wi-Fi mode/reconnect</td><td><span class="tag warn">Radio coexistence</span></td><td>Even nonblocking Wi-Fi calls can interfere with BLE packet timing.</td></tr>
+</tbody></table>
+
+<h2>5. What the OTA sliding window actually improves</h2>
+<p>Originally, each OTA message caused an end-to-end round trip: send data, wait for the target’s offset response, then send the next message. With 244-byte frames, a 1200-byte OTA message plus its 4-byte offset becomes six fragments.</p>
+<div class="flow">
+<span class="pill">1204-byte message A<br>6 fragments</span><span class="arrow">→</span>
+<span class="pill">1204-byte message B<br>6 fragments</span><span class="arrow">→</span>
+<span class="pill">wait for B’s offset ACK</span>
+</div>
+<p>Current fast mode sends <strong>two messages per window</strong>. A is sent without waiting for an application ACK. B is sent with an awaited offset ACK. This halves acknowledgement waits. Earlier windows used four messages but generated more burst pressure.</p>
+<div class="recommend"><strong>Integrity is retained:</strong> every frame has CRC32, every reassembled message has CRC32, the target enforces sequential offsets, missing data triggers offset recovery, and the complete uncompressed image must match CRC32 before reboot. Write-without-response removes only the GATT-level acknowledgement, not application verification.</div>
+
+<h2>6. Complete OTA packet sequence</h2>
+<ol class="steps">
+<li><code>OTA_BEGIN</code> contains compressed transfer size, actual uncompressed image size, uncompressed CRC32, compression mode, and fast flag.</li>
+<li>The target validates the partition with <code>Update.begin(imageSize)</code>. A different size, CRC, or compression mode starts a new session.</li>
+<li>The browser sends OTA messages in offset order. Intermediate nodes forward them; they do not need to understand DEFLATE.</li>
+<li>The target inflates DEFLATE incrementally through a 32 KB dictionary and writes uncompressed bytes to the inactive application partition.</li>
+<li><code>OTA_STATUS</code> returns the confirmed compressed offset, uncompressed image offset, and error code where available.</li>
+<li><code>OTA_END</code> checks transfer offset, image offset, DEFLATE end marker, and final image CRC32. Only then does the node reboot.</li>
+</ol>
+
+<h2>7. Why compressed OTA can still fail</h2>
+<p><strong>Updating to the same binary is allowed.</strong> The desktop/native streaming tests reproduce the original image exactly with browser-generated DEFLATE, 160-byte chunks, 1200-byte chunks, and a simulated 32-bit configuration. Therefore “DEFLATE itself is broken” is not a sufficient explanation.</p>
+<table>
+<thead><tr><th>Hypothesis</th><th>Why plausible</th><th>How to confirm</th></tr></thead><tbody>
+<tr><td>The displayed <code>code 0</code> is a later response, not the original fault</td><td>After the target aborts, subsequent data gets “OTA is not active,” hiding the first error.</td><td>Use the new every-<code>OTA_STATUS</code> webapp log and capture the node’s first <code>BLE OTA failure</code> serial line and offsets.</td></tr>
+<tr><td>Partition/image-size mismatch</td><td>The target must accept the actual uncompressed image, not merely the smaller compressed transfer.</td><td>Confirm the target has the 1.9 MB OTA layout and watch for “Update partition rejected image size.”</td></tr>
+<tr><td>Flash write or output-size failure</td><td>Streaming can produce a different amount from the compressed input; a short flash write or unexpected image size aborts the session.</td><td>Look for <code>-100</code> (image exceeds expected size), <code>-101</code> (flash write), and <code>-102</code> (trailing DEFLATE data).</td></tr>
+<tr><td>BLE loss resets the session</td><td>Fast bursts and no-response frames increase loss. Supervision timeout <code>0x208</code> can interrupt OTA.</td><td>Compare disconnect timestamps with OTA aborts. Retry within two minutes and check the confirmed offset.</td></tr>
+<tr><td>Device-specific decoder state problem</td><td>Native tests do not prove the exact on-device memory layout, runtime state, or actual source file used by the node.</td><td>Capture the first negative <code>tinfl</code> status. A negative code points to decode; a flash code points elsewhere.</td></tr>
+<tr><td>Resume/session mismatch</td><td>Another image or a different compression mode must not resume old data.</td><td>Compare size, image size, CRC, and compressed flag in <code>OTA_BEGIN</code>. Matching metadata should resume; anything else restarts.</td></tr>
+</tbody></table>
+<p class="small muted">A negative <code>tinfl</code> code would be useful evidence. A zero code by itself does not identify decompression and should not be treated as proof that the same binary is rejected.</p>
+
+<h2>8. Why 1.2.1 could feel better</h2>
+<table>
+<thead><tr><th>Area</th><th>1.2.1 behavior</th><th>Current behavior</th><th>Tradeoff</th></tr></thead><tbody>
+<tr><td>Mesh writes</td><td>Waited for GATT response</td><td>Nonblocking writes</td><td>Less waiting now, but weaker flow control and more silent loss.</td></tr>
+<tr><td>PC sessions and mesh growth</td><td>Very conservative new outgoing attempts</td><td>Known peers reconnect; first-time attempts deferred</td><td>Better functionality now, but more traffic and reconnect churn.</td></tr>
+<tr><td>Incoming full table</td><td>Rejected new link</td><td>Evicts an older mesh link</td><td>PC can connect, but mesh is deliberately interrupted.</td></tr>
+<tr><td>OTA transfer</td><td>Small acknowledged chunks</td><td>1200-byte messages, windowing, no-response writes, DEFLATE</td><td>Faster on a good link, much more timing-sensitive.</td></tr>
+<tr><td>Frame size</td><td>198 bytes</td><td>244 bytes</td><td>Fewer frames, larger bursts and more data to lose per frame.</td></tr>
+<tr><td>Connection attempts</td><td>5-second cap, 4-second spacing</td><td>2-second cap, 10-second spacing</td><td>Should reduce blocking, but discovery is still synchronous.</td></tr>
+<tr><td>Supervision</td><td>6 seconds</td><td>10 seconds</td><td>More tolerance, but a longer time before a dead link is detected.</td></tr>
+</tbody></table>
+<p>The older version had fewer moving parts during PC connection and OTA. That can outweigh its lower throughput. This does not mean 1.2.1 is universally superior; it means its flow control was friendlier to the current mesh topology and radio environment.</p>
+
+<h2>9. Potential bugs and design weaknesses</h2>
+<table>
+<thead><tr><th>Priority</th><th>Finding</th><th>Assessment</th></tr></thead><tbody>
+<tr><td><span class="tag bad">High</span></td><td><strong>Control events share the same queue as high-rate packets, and <code>xQueueSend</code> failures are ignored.</strong></td><td>Connect/disconnect events can be lost during OTA/scan bursts, leaving stale links and handshake state. Use separate control queues or log/prioritize them.</td></tr>
+<tr><td><span class="tag bad">High</span></td><td><strong>Incoming links are not protected during the <code>WEB_HELLO</code> handshake.</strong></td><td>A new PC link is initially non-web and can be evicted before it identifies itself. Add a handshake grace period and prefer a mesh-only candidate.</td></tr>
+<tr><td><span class="tag bad">High</span></td><td><strong>Flooded responses scale poorly.</strong></td><td>Every GET_CONFIG, heartbeat, sync, and OTA frame can be forwarded on every link. Large meshes can create response storms and supervision timeouts.</td></tr>
+<tr><td><span class="tag warn">Medium</span></td><td><strong>Nonblocking writes and notify return values are ignored.</strong></td><td>Removing GATT backpressure can shift failures into mysterious application timeouts. Check results and pace when the controller cannot accept more.</td></tr>
+<tr><td><span class="tag warn">Medium</span></td><td><strong>Connection establishment and service discovery still block the main loop.</strong></td><td>The 2-second connect cap does not make the whole operation asynchronous. A proper connection state machine is cleaner.</td></tr>
+<tr><td><span class="tag warn">Medium</span></td><td><strong>Wi-Fi station reconnects every 30 seconds.</strong></td><td>Bad credentials or a missing AP can continuously disrupt BLE. Exponential backoff and longer suspension during OTA would help.</td></tr>
+<tr><td><span class="tag warn">Medium</span></td><td><strong>Dedup cache is only 48 entries and reassembly has four slots.</strong></td><td>Heavy bursts can evict useful state, causing repeats or incomplete responses. Track evictions and overflows.</td></tr>
+<tr><td><span class="tag info">Lifecycle</span></td><td><strong>Client deletion and attribute reuse are spread across callbacks and the main loop.</strong></td><td>They are intended to avoid use-after-free, but disconnect storms should be tested for stale <code>rx</code> pointers and repeated client allocation.</td></tr>
+<tr><td><span class="tag info">OTA</span></td><td><strong>First error can be hidden by a later “not active.”</strong></td><td>The code now reports errors and offsets, but the first device-side error remains the key missing diagnostic for compressed OTA.</td></tr>
+</tbody></table>
+
+<h2>10. Recommended next steps and A/B test</h2>
+<ol>
+<li>Protect incoming PC links during a 5–10 second handshake window; reserve a PC slot instead of evicting whenever possible.</li>
+<li>Give connect/disconnect events a separate high-priority path and record every dropped queue event.</li>
+<li>Check GATT write/notify results and add backpressure instead of treating every nonblocking call as successful.</li>
+<li>Stagger configuration responses and heartbeats; consider route-based unicast for OTA instead of full flooding on larger meshes.</li>
+<li>Use exponential Wi-Fi retry backoff, and consider pausing station retries during OTA.</li>
+<li>For compressed OTA, capture the first node-side failure before changing the decoder again.</li>
+</ol>
+<div class="recommend"><strong>Controlled comparison:</strong> run 1.2.1 and 1.3.3 with the same three nodes, same power, same Wi-Fi mode, and same binary. Compare direct PC connection, mesh formation, animation edit, uncompressed OTA, and compressed OTA. Record disconnect reason, time to failure, and first OTA error. This will separate new-feature bugs from topology/timing sensitivity.</div>
+
+<h2>11. Reference source locations</h2>
+<ul>
+<li><code>LampNode.cpp</code> — link allocation, NimBLE callbacks, scan/connect logic, forwarding, reassembly, OTA state, DEFLATE and flash writes.</li>
+<li><code>BoardConfig.h</code> — link counts, TTL, heartbeat, sync, animation, and neighbor timings.</li>
+<li><code>MeshProtocol.h/.cpp</code> — 244-byte frame format, CRC, fragmentation, and message types.</li>
+<li><code>webapp/mesh-client.js</code> — GATT setup, operation queue, retries, response matching, and no-response writes.</li>
+<li><code>webapp/app.js</code> — configuration actions, OTA windowing, offset recovery, compression, and activity logging.</li>
+</ul>
+<p class="footer">This is a code assessment, not a claim that every listed item has been reproduced on hardware. Confirmed mechanisms are distinguished from hypotheses that still require a device-side test.</p>
+</main></body></html>

@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESP32 Lamp Mesh</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1>Lamp Mesh</h1>
+      <p id="connection-label" class="muted">Not connected</p>
+    </div>
+    <div class="header-actions">
+      <span id="connection-dot" class="status-dot"></span>
+      <button id="connect" class="primary">Connect Bluetooth</button>
+    </div>
+  </header>
+
+  <div class="action-bar">
+    <span id="dirty-label" class="muted">No pending changes</span>
+    <div>
+      <button id="refresh">Refresh</button>
+      <button id="revert">Revert stored</button>
+      <button id="apply">Apply</button>
+      <button id="save" class="primary">Save to NVS</button>
+    </div>
+  </div>
+
+  <nav class="tabs" aria-label="Lamp mesh sections">
+    <button class="tab active" data-tab="nodes">Nodes</button>
+    <button class="tab" data-tab="animation">Animation &amp; Color</button>
+    <button class="tab" data-tab="connections">Connections &amp; Mesh</button>
+    <button class="tab" data-tab="wifi">Master Wi-Fi</button>
+    <button class="tab" data-tab="presets">Presets</button>
+    <button class="tab" data-tab="firmware">Firmware &amp; System</button>
+  </nav>
+
+  <div class="workspace">
+  <main>
+    <section id="tab-nodes" class="tab-panel active">
+      <div class="split-layout">
+        <div class="card table-card">
+          <div class="section-heading">
+            <h2>Mesh nodes</h2>
+            <div class="button-row">
+              <button id="remove-stale">Remove stale (&gt;1 min)</button>
+              <button id="show-all">Show all for 2 min</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Status</th><th>ID</th><th>Name</th><th>Nearest node RSSI</th><th>Animation</th><th>Firmware / OTA</th><th>Actions</th></tr></thead>
+              <tbody id="nodes-body"><tr><td colspan="7" class="empty">Connect to a lamp to discover nodes.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <form id="node-editor" class="card editor" disabled>
+          <h2>Selected node</h2>
+          <p id="selected-label" class="muted">Select a node in the table.</p>
+          <label>Mesh ID <input id="node-id" type="number" min="0" max="999" required></label>
+          <label>Friendly name <input id="node-name" maxlength="23" autocomplete="off"></label>
+          <label class="check"><input id="node-enabled" type="checkbox"> Lighting enabled</label>
+          <label class="check"><input id="node-hide" type="checkbox"> Hide non-master Bluetooth advertising</label>
+          <label class="check"><input id="node-mirror" type="checkbox"> Mirror animation on built-in LED</label>
+          <div class="button-row">
+            <button id="identify-selected" type="button">Identify</button>
+            <button id="clear-id" type="button" class="danger">Clear ID &amp; auto-assign</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="tab-animation" class="tab-panel">
+      <div class="card narrow-card">
+        <h2>Animation &amp; color</h2>
+        <label>Target <select id="animation-target"><option value="all">All nodes</option><option value="selected">Selected node</option></select></label>
+        <div class="color-row">
+          <label>Color <input id="animation-color" type="color" value="#ff8020"></label>
+          <label>Hex value <input id="animation-hex" class="hex-input" value="#FF8020" pattern="#[0-9A-Fa-f]{6}" maxlength="7"></label>
+          <button id="copy-hex" type="button">Copy</button>
+        </div>
+        <label>Brightness <span id="brightness-value" class="slider-value">63%</span>
+          <input id="animation-brightness" type="range" min="0" max="100" value="63">
+        </label>
+        <label>Animation <select id="animation-kind"><option value="0">Blink</option><option value="1">Flash / breathe</option><option value="2">Sequential breathe (ID order)</option></select></label>
+        <label>Period <span id="period-value" class="slider-value">1000 ms</span>
+          <input id="animation-period" type="range" min="100" max="60000" step="100" value="1000">
+        </label>
+        <div id="blink-options">
+          <label>On time <span id="on-value" class="slider-value">50%</span>
+            <input id="animation-on" type="range" min="0" max="100" value="50">
+          </label>
+        </div>
+        <div id="flash-options" hidden>
+          <label>Low brightness <span id="low-value" class="slider-value">8%</span>
+            <input id="animation-low" type="range" min="0" max="100" value="8">
+          </label>
+          <label>High brightness <span id="high-value" class="slider-value">100%</span>
+            <input id="animation-high" type="range" min="0" max="100" value="100">
+          </label>
+        </div>
+        <p class="hint">Edits are staged locally. Use Apply to test them or Save to NVS to keep them after reboot.</p>
+      </div>
+    </section>
+
+    <section id="tab-connections" class="tab-panel">
+      <div class="dashboard-grid">
+        <div class="card">
+          <h2>PC connection</h2>
+          <dl class="stats">
+            <div><dt>Bluetooth bridge</dt><dd id="master-id">—</dd></div>
+            <div><dt>Wi-Fi master</dt><dd id="connection-master-id">—</dd></div>
+            <div><dt>Round-trip time</dt><dd id="latency">—</dd></div>
+            <div><dt>PC-link RSSI</dt><dd>Not exposed by Web Bluetooth</dd></div>
+          </dl>
+          <canvas id="latency-chart" width="700" height="180" aria-label="Round-trip latency graph"></canvas>
+        </div>
+        <div class="card">
+          <div class="section-heading"><h2>Mesh synchronization</h2><button id="refresh-neighbors">Refresh RSSI</button></div>
+          <dl class="stats">
+            <div><dt>Reachable nodes</dt><dd id="reachable-count">0</dd></div>
+            <div><dt>Timebase</dt><dd>Lowest active ID, synced every 2 s</dd></div>
+          </dl>
+          <p class="hint">RSSI values come from node scans. Stronger links are greener; the strongest reported link is the normalization reference.</p>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Nearest neighbors</h2>
+        <div class="table-scroll"><table><thead><tr><th>Node</th><th>Nearest 1</th><th>Nearest 2</th><th>Nearest 3</th><th>Nearest 4</th></tr></thead><tbody id="neighbors-body"></tbody></table></div>
+      </div>
+      <div class="card">
+        <h2>RSSI matrix</h2>
+        <div id="rssi-matrix" class="matrix-scroll"><p class="empty">No neighbor measurements received.</p></div>
+      </div>
+    </section>
+
+    <section id="tab-wifi" class="tab-panel">
+      <div class="dashboard-grid">
+        <div class="card">
+          <h2>Master selection</h2>
+          <dl class="stats compact-stats">
+            <div><dt>Designated master</dt><dd id="wifi-master-id">—</dd></div>
+            <div><dt>Bluetooth bridge</dt><dd id="wifi-bridge-id">—</dd></div>
+          </dl>
+          <p id="wifi-master-hint" class="hint">Connect to a lamp to choose the Wi-Fi master.</p>
+          <div class="button-row">
+            <button id="set-master" class="primary">Make connected node master</button>
+            <button id="release-master">Release master</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Live Wi-Fi status</h2>
+          <dl class="stats compact-stats">
+            <div><dt>State</dt><dd id="wifi-state">—</dd></div>
+            <div><dt>IP address</dt><dd id="wifi-ip">—</dd></div>
+            <div><dt>ArduinoOTA</dt><dd id="ota-ready">—</dd></div>
+          </dl>
+          <p class="hint">Only the designated master runs Wi-Fi. Other nodes remain BLE-only.</p>
+        </div>
+      </div>
+      <form id="wifi-editor" class="card">
+        <h2>Master Wi-Fi settings</h2>
+        <label>Mode <select id="wifi-mode"><option value="0">Off</option><option value="1">Create access point</option><option value="2">Join existing network</option></select></label>
+        <label>SSID <input id="wifi-ssid" maxlength="32" autocomplete="off"></label>
+        <label>Wi-Fi password <input id="wifi-password" type="password" maxlength="64" autocomplete="new-password"></label>
+        <label>ArduinoOTA password (optional) <input id="ota-password" type="password" maxlength="64" autocomplete="new-password"></label>
+        <p class="hint">Settings apply to the designated master. Use Apply to test or Save to NVS to preserve them. AP passwords must contain at least eight characters.</p>
+      </form>
+    </section>
+
+    <section id="tab-presets" class="tab-panel">
+      <div class="card">
+        <h2>Mesh presets</h2>
+        <p class="hint">Up to ten complete configurations are stored in this browser. Loading a preset stages changes; Apply or Save to NVS sends them.</p>
+        <div id="preset-grid" class="preset-grid"></div>
+      </div>
+    </section>
+
+    <section id="tab-firmware" class="tab-panel">
+      <div class="card">
+        <h2>BLE firmware update</h2>
+        <label>Firmware image (.bin) <input id="firmware-file" type="file" accept=".bin,application/octet-stream"></label>
+        <p id="ota-estimate" class="hint">Select a firmware image to estimate update time.</p>
+        <fieldset><legend>Nodes to update</legend><div id="ota-targets" class="target-list"></div></fieldset>
+        <div class="button-row">
+          <button id="start-ota" class="primary">Update selected nodes</button>
+          <button id="start-all-ota">Update all mesh nodes</button>
+        </div>
+        <label class="check"><input id="ota-fast" type="checkbox"> Fast update: larger transfers; target animations, sync, and heartbeats pause</label>
+        <label class="check"><input id="ota-compress" type="checkbox" checked> Compress firmware with DEFLATE before OTA</label>
+        <p class="hint">Leave fast mode off for smoother animations during OTA. Enable it for large mesh updates; targets resume normal animation after updating.</p>
+        <progress id="ota-progress" max="100" value="0"></progress>
+        <p id="ota-status" class="hint">The Bluetooth-connected bridge is always updated last.</p>
+      </div>
+      <div class="card">
+        <h2>System actions</h2>
+        <button id="restart-selected">Restart selected node</button>
+      </div>
+    </section>
+  </main>
+  <aside class="activity-sidebar card">
+    <h2>Activity</h2>
+    <p id="activity-log" class="log" aria-live="polite"></p>
+  </aside>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

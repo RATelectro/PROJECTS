@@ -1,17 +1,16 @@
-/* Firmware 3.0 panels: device settings, extended LED, per-layer LED,
- * palettes, multikey. Talks to the keyboard through the shared serial
- * client exposed by app.js as window.MKUI. */
+/* Protocol-2 device settings, LED, palette, and firmware preset panels. */
 (function () {
   const $ = (sel) => document.querySelector(sel);
   const ui = () => window.MKUI;
+  const MK = window.MK;
+  const paletteDrafts = {};
 
   function toast(msg, kind) { if (ui()) ui().toast(msg, kind || 'info'); }
   function client() { return ui() ? ui().client : null; }
 
   async function send(cmd, opts) {
-    const c = client();
-    if (!c || !c.port) { toast('Not connected', 'error'); throw new Error('not connected'); }
-    return c.send(cmd, opts || {});
+    if (!ui() || !ui().ensureConnected()) throw new Error('not connected');
+    return client().send(cmd, opts || {});
   }
 
   function num(el, fallback) {
@@ -19,14 +18,16 @@
     return Number.isFinite(v) ? v : fallback;
   }
 
-  // Nonlinear (gamma) fader: slider position -> perceptual value.
   const gamma = (s) => Math.round((s * s) / 255);
   const invGamma = (v) => Math.round(Math.sqrt(Math.max(0, v) * 255));
 
   function wireFader(input, label, initial) {
     const update = () => { label.textContent = gamma(num(input, 0)); };
+    if (!input.dataset.wired) {
+      input.addEventListener('input', update);
+      input.dataset.wired = '1';
+    }
     input.value = invGamma(initial);
-    input.addEventListener('input', update);
     update();
   }
 
@@ -34,124 +35,106 @@
     const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
     return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [0, 0, 0];
   }
-  const rgbToHex = (r, g, b) =>
-    '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
 
-  // ------------------------------------------------------------------
-  // Device settings
-  const NAV_NAMES = ['UP', 'LEFT', 'RIGHT', 'DOWN', 'ENTER'];
-
-  function parseGlobals(line) {
-    const out = {};
-    const m = /^OK GLOBAL /.exec(line);
-    if (!m) return null;
-    for (const pair of line.slice(m[0].length).trim().split(/\s+/)) {
-      const eq = pair.indexOf('=');
-      if (eq > 0) out[pair.slice(0, eq)] = pair.slice(eq + 1);
-    }
-    return out;
-  }
+  const NAV_NAMES = ['UP', 'RIGHT', 'LEFT', 'DOWN', 'ENTER'];
 
   function fillGlobals(g) {
     if (!g) return;
-    $('#g-rollover').value = g.rollover || '0';
-    $('#g-usb').value = g.usb || '1';
-    $('#g-bt').value = g.bt || '0';
-    $('#g-btpower').value = g.bt_power || '3';
-    $('#g-lang').value = g.lang || '0';
-    $('#g-oledsleep').value = Math.round((parseInt(g.oled_sleep, 10) || 0) / 1000);
-    $('#g-bootmenu').value = g.boot || '1';
-    $('#g-boottime').value = g.boot_ms || '2000';
-    $('#g-navbright').value = g.nav_bright || '30';
+    $('#g-rollover').value = g.rollover;
+    $('#g-usb').value = g.usb;
+    $('#g-bt').value = g.bt;
+    $('#g-btpower').value = g.bt_power;
+    $('#g-lang').value = g.lang;
+    $('#g-oledsleep').value = Math.round(+g.oled_sleep / 1000);
+    $('#g-oledbright').value = g.oled_bright;
+    $('#g-bootmenu').value = g.boot;
+    $('#g-menuhold').value = g.menu_hold;
+    $('#g-boottime').value = g.boot_ms;
+    $('#g-navbright').value = g.nav_bright;
     const mk = g.mk === '1';
-    const id = parseInt(g.mk_id, 10) || 0;
-    $('#g-mk').value = mk ? (id === 0 ? 'master' : String(id)) : 'off';
-    $('#g-mklayout').value = g.mk_layout || '0';
+    $('#g-mk').value = mk ? (+g.mk_id === 0 ? 'master' : g.mk_id) : 'off';
+    $('#g-mklayout').value = g.mk_layout;
     $('#g-savechanges').checked = g.save_slave === '1';
     $('#g-showall').checked = g.show_all === '1';
-    const nav = (g.nav || '').split(',').map((s) => parseInt(s, 10) || 0);
-    NAV_NAMES.forEach((name, i) => {
-      const input = document.querySelector(`#g-nav-${i}`);
-      if (input) input.value = nav[i] || 0;
-    });
+    const nav = g.nav.split(',').map((s) => ui().matrixToPicture(+s) + 1);
+    nav.forEach((pictureKey, i) => { $('#g-nav-' + i).value = pictureKey; });
   }
 
   async function readGlobals() {
     try {
-      const res = await send('GET GLOBAL', { timeoutMs: 5000 });
-      fillGlobals(parseGlobals(res.lines[0]));
+      const globals = MK.parseGlobals((await send('GET GLOBAL', { timeoutMs: 5000 })).lines[0]);
+      if (!globals) throw new Error('unexpected reply');
+      ui().state().globals = globals;
+      fillGlobals(globals);
       toast('Settings read', 'success');
     } catch (e) { toast('GET GLOBAL failed: ' + e.message, 'error'); }
   }
 
   async function writeGlobals() {
     try {
-      const cmds = [
+      const mkSel = $('#g-mk').value;
+      const commands = [
         `SET GLOBAL ROLLOVER ${$('#g-rollover').value}`,
-        `SET GLOBAL USB ${$('#g-usb').value === '0' ? 'HID' : 'CFG'}`,
-        `SET GLOBAL BT ${$('#g-bt').value === '0' ? 'HID' : 'COM'}`,
+        `SET GLOBAL USB ${$('#g-usb').value}`,
+        `SET GLOBAL BT ${$('#g-bt').value}`,
         `SET GLOBAL BTPOWER ${num($('#g-btpower'), 3)}`,
         `SET GLOBAL LANG ${$('#g-lang').value}`,
         `SET GLOBAL OLEDSLEEP ${num($('#g-oledsleep'), 0)}`,
+        `SET GLOBAL OLEDBRIGHT ${num($('#g-oledbright'), 207)}`,
         `SET GLOBAL BOOTMENU ${$('#g-bootmenu').value}`,
+        `SET GLOBAL MENUHOLD ${$('#g-menuhold').value}`,
         `SET GLOBAL BOOTTIME ${num($('#g-boottime'), 2000)}`,
-        `SET GLOBAL NAVBRIGHT ${num($('#g-navbright'), 30)}`,
+        `SET GLOBAL NAVBRIGHT ${num($('#g-navbright'), 128)}`,
+        `SET GLOBAL MK ${mkSel === 'off' ? 'OFF' : 'ON'}`,
+        `SET GLOBAL MKID ${mkSel === 'off' || mkSel === 'master' ? 0 : mkSel}`,
+        `SET GLOBAL MKLAYOUT ${num($('#g-mklayout'), 0)}`,
+        `SET GLOBAL SAVECHANGES ${$('#g-savechanges').checked ? 'ON' : 'OFF'}`,
+        `SET GLOBAL SHOWALL ${$('#g-showall').checked ? 'ON' : 'OFF'}`,
       ];
-      const mkSel = $('#g-mk').value;
-      cmds.push(`SET GLOBAL MK ${mkSel === 'off' ? 'OFF' : 'ON'}`);
-      cmds.push(`SET GLOBAL MKID ${mkSel === 'off' || mkSel === 'master' ? 0 : mkSel}`);
-      cmds.push(`SET GLOBAL MKLAYOUT ${num($('#g-mklayout'), 0)}`);
-      cmds.push(`SET GLOBAL SAVECHANGES ${$('#g-savechanges').checked ? 'ON' : 'OFF'}`);
-      cmds.push(`SET GLOBAL SHOWALL ${$('#g-showall').checked ? 'ON' : 'OFF'}`);
-      const nav = NAV_NAMES.map((_, i) => num(document.querySelector(`#g-nav-${i}`), 0)).join(' ');
-      cmds.push(`SET GLOBAL NAVKEYS ${nav}`);
-      for (const cmd of cmds) await send(cmd);
+      const nav = NAV_NAMES.map((_, i) => {
+        const picture = num($('#g-nav-' + i), 1);
+        return ui().pictureToMatrix(Math.max(0, Math.min(34, picture - 1)));
+      });
+      commands.push(`SET GLOBAL NAVKEYS ${nav.join(' ')}`);
+      for (const command of commands) await send(command);
+      await readGlobals();
       toast('Settings written', 'success');
     } catch (e) { toast('Write failed: ' + e.message, 'error'); }
   }
 
-  // ------------------------------------------------------------------
-  // Extended LED
-  function parseLed(line) {
-    const out = {};
-    const m = /^OK LED /.exec(line);
-    if (!m) return null;
-    for (const pair of line.slice(m[0].length).trim().split(/\s+/)) {
-      const eq = pair.indexOf('=');
-      if (eq > 0) out[pair.slice(0, eq)] = pair.slice(eq + 1);
-    }
-    return out;
-  }
-
-  function fillLed3(s) {
-    if (!s) return;
-    wireFader($('#l3-brightness'), $('#l3-brightness-val'), parseInt(s.brightness, 10) || 0);
-    wireFader($('#l3-backlight'), $('#l3-backlight-val'), parseInt(s.backlight, 10) || 0);
-    $('#l3-mix').value = s.mix || '0';
-    $('#l3-rate').value = s.rate === '50' ? '50' : '100';
-    $('#l3-dither').value = s.dither === '0' ? '0' : '1';
-    $('#l3-dither-bits').value = s.dither_bits || '0';
-    $('#l3-dither-min').value = s.dither_min || '0';
-    $('#l3-clock').value = s.clock === 'GRID' ? 'GRID' : 'MAX';
-    $('#l3-jitter').value = s.jitter === '0' ? '0' : '1';
-    $('#l3-fxspeed').value = s.fx_speed || '128';
-    $('#l3-kpspeed').value = s.kp_speed || '128';
-    $('#l3-kpcolor').value = s.kp_color || 'CYCLE';
-    $('#l3-kpcolor-rgb').value = '#' + (s.kp_rgb || '00A0FF').toLowerCase();
-    $('#l3-kpstep').value = s.kp_step || '47';
-    $('#l3-slspeed').value = s.sleep_speed || '128';
-    const bl = (s.backlight || '0#000000').split('#')[1] || '000000';
-    $('#l3-backlight-color').value = '#' + bl;
-    $('#l3-flash').value = s.flash || '1';
-    $('#l3-flash-next').value = '#' + (s.next || '00A000');
-    $('#l3-flash-prev').value = '#' + (s.prev || 'A03C00');
-    $('#l3-flash-fade').value = s.fade || '700';
+  function fillLed3(led) {
+    if (!led || !led.values) return;
+    const s = led.values;
+    wireFader($('#l3-brightness'), $('#l3-brightness-val'), +s.brightness);
+    wireFader($('#l3-backlight'), $('#l3-backlight-val'), +s.backlight.split('#')[0]);
+    $('#l3-mix').value = s.mix;
+    $('#l3-rate').value = s.rate;
+    $('#l3-dither').value = s.dither;
+    $('#l3-dither-bits').value = s.dither_bits;
+    $('#l3-dither-min').value = s.dither_min;
+    $('#l3-clock').value = s.clock;
+    $('#l3-jitter').value = s.jitter;
+    $('#l3-fxspeed').value = s.fx_speed;
+    $('#l3-kpspeed').value = s.kp_speed;
+    $('#l3-kpcolor').value = s.kp_color;
+    $('#l3-kpcolor-rgb').value = '#' + s.kp_rgb.toLowerCase();
+    $('#l3-kpstep').value = s.kp_step;
+    $('#l3-slspeed').value = s.sleep_speed;
+    $('#l3-backlight-color').value = '#' + s.backlight.split('#')[1].toLowerCase();
+    $('#l3-flash').value = s.flash;
+    $('#l3-flash-next').value = '#' + s.next.toLowerCase();
+    $('#l3-flash-prev').value = '#' + s.prev.toLowerCase();
+    $('#l3-flash-fade').value = s.fade;
+    $('#l3-effective-bits').textContent = `Active: ${s.bits_now} bits · ${s.subframes} subframes/frame`;
   }
 
   async function readLed3() {
     try {
-      const res = await send('LED STATUS', { timeoutMs: 5000 });
-      fillLed3(parseLed(res.lines[0]));
+      const led = MK.parseLedStatus((await send('LED STATUS', { timeoutMs: 5000 })).lines[0]);
+      if (!led) throw new Error('unexpected reply');
+      ui().state().led = led;
+      fillLed3(led);
+      if (ui().paintLed) ui().paintLed();
     } catch (e) { toast('LED STATUS failed: ' + e.message, 'error'); }
   }
 
@@ -160,7 +143,7 @@
       const bl = hexToRgb($('#l3-backlight-color').value);
       const next = hexToRgb($('#l3-flash-next').value).join(' ');
       const prev = hexToRgb($('#l3-flash-prev').value).join(' ');
-      const cmds = [
+      const commands = [
         `LED BRIGHTNESS ${gamma(num($('#l3-brightness'), 0))}`,
         `LED MIX ${$('#l3-mix').value}`,
         `LED RATE ${$('#l3-rate').value}`,
@@ -178,115 +161,146 @@
         `LED BACKLIGHT ${gamma(num($('#l3-backlight'), 0))} ${bl.join(' ')}`,
         `LED LAYERFLASH ${$('#l3-flash').value === '1' ? 'ON' : 'OFF'} ${next} ${prev} ${num($('#l3-flash-fade'), 700)}`,
       ];
-      for (const cmd of cmds) await send(cmd);
+      for (const command of commands) await send(command);
+      await readLed3();
       toast('LED settings written', 'success');
     } catch (e) { toast('LED write failed: ' + e.message, 'error'); }
   }
 
-  // Per-layer LED
-  function parseLedLayer(line) {
-    const m = /^OK LEDLAYER layer=(\d+) brightness=(\d+) effect=(\d+) color=([0-9A-Fa-f]{6})/.exec(line);
-    return m ? { layer: +m[1], brightness: +m[2], effect: +m[3], color: m[4] } : null;
+  function rebuildLayerOptions(state) {
+    const select = $('#l3-layer');
+    const selected = +select.value || 0;
+    select.innerHTML = '';
+    for (let layer = 0; layer < state.layerCount; ++layer) {
+      const option = document.createElement('option');
+      option.value = String(layer);
+      option.textContent = `${layer + 1} ${state.layerNames[layer] || ''}`;
+      select.appendChild(option);
+    }
+    select.value = String(Math.min(selected, Math.max(0, state.layerCount - 1)));
+    const settings = state.layerLed[+select.value];
+    if (settings) showLayerLed(settings);
+  }
+
+  function showLayerLed(s) {
+    wireFader($('#l3-layer-bright'), $('#l3-layer-bright-val'), s.brightness);
+    $('#l3-layer-effect').value = String(s.effect);
+    $('#l3-layer-color').value = s.color;
   }
 
   async function readLedLayer() {
     try {
       const layer = num($('#l3-layer'), 0);
-      const res = await send(`GET LEDLAYER ${layer}`);
-      const s = parseLedLayer(res.lines[0]);
-      if (!s) return;
-      wireFader($('#l3-layer-bright'), $('#l3-layer-bright-val'), s.brightness);
-      $('#l3-layer-effect').value = String(s.effect);
-      $('#l3-layer-color').value = '#' + s.color;
+      const settings = MK.parseLedLayer((await send(`GET LEDLAYER ${layer}`)).lines[0]);
+      if (!settings) throw new Error('unexpected reply');
+      ui().state().layerLed[layer] = settings;
+      showLayerLed(settings);
     } catch (e) { toast('GET LEDLAYER failed: ' + e.message, 'error'); }
   }
 
   async function writeLedLayer() {
     try {
       const layer = num($('#l3-layer'), 0);
-      const c = hexToRgb($('#l3-layer-color').value);
-      await send(`LED LAYER ${layer} BRIGHT ${gamma(num($('#l3-layer-bright'), 255))}`);
-      await send(`LED LAYER ${layer} EFFECT ${$('#l3-layer-effect').value}`);
-      await send(`LED LAYER ${layer} COLOR ${c.join(' ')}`);
+      const settings = {
+        layer,
+        brightness: gamma(num($('#l3-layer-bright'), 255)),
+        effect: +$('#l3-layer-effect').value,
+        color: $('#l3-layer-color').value,
+      };
+      const commands = [
+        `LED LAYER ${layer} BRIGHT ${settings.brightness}`,
+        `LED LAYER ${layer} EFFECT ${settings.effect}`,
+        `LED LAYER ${layer} COLOR ${hexToRgb(settings.color).join(' ')}`,
+      ];
+      for (const command of commands) await send(command);
+      ui().state().layerLed[layer] = settings;
       toast('Layer LED written', 'success');
     } catch (e) { toast('Layer LED write failed: ' + e.message, 'error'); }
   }
 
-  // ------------------------------------------------------------------
-  // Palettes
   const PAL_NAMES = ['RAINBOW', 'HEAT', 'OCEAN', 'FOREST', 'SUNSET', 'CANDY', 'GRAPE',
     'MINT', 'GOLD', 'ICE', 'CORAL', 'LAGOON', 'MAGMA', 'VIOLET', 'NEON', 'RUST'];
 
   function buildPaletteUi() {
-    const sel = $('#pal-index');
-    sel.innerHTML = '';
-    for (let i = 0; i < 16; ++i) {
-      const opt = document.createElement('option');
-      opt.value = String(i);
-      opt.textContent = `${i + 1} ${PAL_NAMES[i]}`;
-      sel.appendChild(opt);
-    }
-    const stops = $('#pal-stops');
-    stops.innerHTML = '';
-    for (let i = 0; i < 8; ++i) {
-      const row = document.createElement('label');
-      row.className = 'pal-stop field';
-      row.innerHTML = `Stop ${i + 1} <input type="color" data-stop="${i}" disabled> <span class="mono stop-pos">${Math.round(i * 255 / 7)}</span>`;
-      stops.appendChild(row);
-    }
+    const select = $('#pal-index');
+    select.innerHTML = '';
+    PAL_NAMES.forEach((name, index) => {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = `${index + 1} ${name}`;
+      select.appendChild(option);
+    });
   }
 
-  function fillPalette(lines) {
-    const stops = {};
-    for (const line of lines) {
-      const m = /^STOP (\d+) (\d+) (\d+) (\d+)$/.exec(line);
-      if (m) stops[+m[1]] = [+m[2], +m[3], +m[4]];
-    }
-    document.querySelectorAll('#pal-stops input[data-stop]').forEach((input) => {
-      const i = +input.dataset.stop;
-      if (stops[i]) {
-        input.value = rgbToHex(stops[i][0], stops[i][1], stops[i][2]);
-        input.disabled = false;
-      } else {
-        input.disabled = true;
-      }
+  function currentPalette() {
+    const index = +$('#pal-index').value;
+    if (!paletteDrafts[index]) paletteDrafts[index] = { index, count: 0, colors: [] };
+    return paletteDrafts[index];
+  }
+
+  function syncPaletteDraftFromUi() {
+    const palette = paletteDrafts[+$('#pal-stops').dataset.index];
+    if (!palette) return;
+    palette.colors = Array.from(document.querySelectorAll('#pal-stops input[data-stop]'))
+      .map((input) => input.value);
+    palette.count = palette.colors.length;
+  }
+
+  function renderPalette() {
+    const palette = currentPalette();
+    palette.count = palette.colors.length;
+    const root = $('#pal-stops');
+    root.dataset.index = String(palette.index);
+    root.innerHTML = '';
+    palette.colors.forEach((color, index) => {
+      const row = document.createElement('label');
+      row.className = 'pal-stop field';
+      const position = palette.colors.length > 1 ? Math.round(index * 255 / (palette.colors.length - 1)) : 0;
+      row.innerHTML = `Stop ${index + 1} <input type="color" data-stop="${index}" value="${color}"> <span class="mono stop-pos">${position}</span>`;
+      root.appendChild(row);
     });
+    if (!palette.colors.length) root.textContent = 'Empty palette — Add stops or Write to keep it empty.';
+    $('#pal-count').textContent = `${palette.colors.length} stop(s)`;
+    $('#btn-pal-delete').disabled = palette.colors.length <= 2;
+    $('#btn-pal-add').disabled = palette.colors.length >= 8;
+  }
+
+  function loadPaletteDrafts(palettes) {
+    for (const palette of palettes || []) paletteDrafts[palette.index] = MK.clone(palette);
+    renderPalette();
   }
 
   async function readPalette() {
     try {
-      const res = await send(`GET PALETTE ${$('#pal-index').value}`, { ends: 1, timeoutMs: 5000 });
-      fillPalette(res.lines);
+      const index = +$('#pal-index').value;
+      const palette = MK.parsePalette((await send(`GET PALETTE ${index}`, { ends: 1, timeoutMs: 5000 })).lines);
+      if (!palette) throw new Error('unexpected reply');
+      paletteDrafts[index] = palette;
+      ui().state().palettes[index] = MK.clone(palette);
+      renderPalette();
     } catch (e) { toast('GET PALETTE failed: ' + e.message, 'error'); }
   }
 
   async function writePalette() {
     try {
-      const index = $('#pal-index').value;
-      for (const input of document.querySelectorAll('#pal-stops input[data-stop]')) {
-        if (input.disabled) continue;
-        const c = hexToRgb(input.value);
-        await send(`SET PALETTE ${index} ${input.dataset.stop} ${c.join(' ')}`);
-      }
+      const palette = currentPalette();
+      syncPaletteDraftFromUi();
+      await send(MK.paletteRestoreCommand(palette));
+      ui().state().palettes[palette.index] = MK.clone(palette);
       toast('Palette written', 'success');
     } catch (e) { toast('Palette write failed: ' + e.message, 'error'); }
   }
 
-  // ------------------------------------------------------------------
-  // Fixed colour palettes for the on-device picker (SWATCH) + picker FX (UI)
-  const SWATCH_COUNT = 8;
   const SWATCH_COLORS = 35;
-  const swatchCache = {};
 
   function buildSwatchUi() {
-    const sel = $('#sw-index');
-    if (!sel) return;
-    sel.innerHTML = '';
-    for (let i = 0; i < SWATCH_COUNT; ++i) {
-      const opt = document.createElement('option');
-      opt.value = String(i);
-      opt.textContent = String(i + 1);
-      sel.appendChild(opt);
+    const select = $('#sw-index');
+    select.innerHTML = '';
+    for (let i = 0; i < 8; ++i) {
+      const option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = String(i + 1);
+      select.appendChild(option);
     }
     const grid = $('#sw-grid');
     grid.innerHTML = '';
@@ -307,73 +321,59 @@
     });
   }
 
-  function parseSwatch(line) {
-    const m = /^OK SWATCH index=(\d+) count=(\d+) name=(\S*) colors=([0-9A-Fa-f]*)\s*$/.exec(line || '');
-    if (!m) return null;
-    const colors = [];
-    for (let i = 0; i + 6 <= m[4].length; i += 6) colors.push('#' + m[4].slice(i, i + 6).toLowerCase());
-    return { index: +m[1], count: +m[2], name: m[3] === '-' ? '' : m[3], colors };
-  }
-
   function showSwatch(s) {
+    if (!s) return;
     $('#sw-name').value = s.name;
     $('#sw-count').value = s.count;
     document.querySelectorAll('#sw-grid input[data-sw]').forEach((input) => {
-      const i = +input.dataset.sw;
-      if (s.colors[i]) input.value = s.colors[i];
+      const color = s.colors[+input.dataset.sw];
+      if (color) input.value = color;
     });
-    const opt = $('#sw-index').options[s.index];
-    if (opt) opt.textContent = `${s.index + 1} ${s.name}`;
+    const option = $('#sw-index').options[s.index];
+    if (option) option.textContent = `${s.index + 1} ${s.name || 'UNNAMED'}`;
     markSwatchUsage();
   }
 
-  async function readSwatch() {
-    try {
-      const index = +$('#sw-index').value;
-      const res = await send(`GET SWATCH ${index}`, { timeoutMs: 5000 });
-      const s = parseSwatch(res.lines[0]);
-      if (!s) throw new Error('unexpected reply');
-      swatchCache[index] = s;
-      showSwatch(s);
-    } catch (e) { toast('GET SWATCH failed: ' + e.message, 'error'); }
+  async function readSwatch(index) {
+    const swatch = MK.parseSwatch((await send(`GET SWATCH ${index}`, { timeoutMs: 5000 })).lines[0]);
+    if (!swatch) throw new Error('unexpected reply');
+    ui().state().swatches[index] = swatch;
+    return swatch;
   }
 
-  async function readAllSwatchNames() {
-    for (let i = 0; i < SWATCH_COUNT; ++i) {
-      try {
-        const res = await send(`GET SWATCH ${i}`, { timeoutMs: 5000 });
-        const s = parseSwatch(res.lines[0]);
-        if (s) {
-          swatchCache[i] = s;
-          $('#sw-index').options[i].textContent = `${i + 1} ${s.name}`;
-        }
-      } catch (_) { return; }
-    }
-    const current = swatchCache[+$('#sw-index').value];
-    if (current) showSwatch(current);
+  async function readAllSwatches() {
+    try {
+      for (let index = 0; index < 8; ++index) await readSwatch(index);
+      showSwatch(ui().state().swatches[+$('#sw-index').value]);
+      toast('Fixed palettes read', 'success');
+    } catch (e) { toast('GET SWATCH failed: ' + e.message, 'error'); }
   }
 
   async function writeSwatch() {
     try {
       const index = +$('#sw-index').value;
       const count = Math.max(0, Math.min(SWATCH_COLORS, num($('#sw-count'), SWATCH_COLORS)));
-      const name = ($('#sw-name').value || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_').slice(0, 9);
-      let hex = '';
+      const colors = [];
       document.querySelectorAll('#sw-grid input[data-sw]').forEach((input) => {
-        if (+input.dataset.sw < count) hex += input.value.replace('#', '').toUpperCase();
+        if (+input.dataset.sw < count) colors.push(input.value);
       });
-      if (name) await send(`SET SWATCH ${index} NAME ${name}`);
-      await send(`SET SWATCH ${index} COLORS ${hex}`);
+      const swatch = {
+        index, count, colors,
+        name: ($('#sw-name').value || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '_').slice(0, 9),
+      };
+      for (const command of MK.swatchRestoreCommands(swatch)) await send(command);
+      ui().state().swatches[index] = await readSwatch(index);
+      showSwatch(ui().state().swatches[index]);
       toast(`Palette ${index + 1} written`, 'success');
-      await readSwatch();
     } catch (e) { toast('Palette write failed: ' + e.message, 'error'); }
   }
 
   async function resetSwatches() {
     try {
+      if (!await ui().uiConfirm('Reset all eight fixed palettes to factory defaults?', 'Reset', true)) return;
       await send('SWATCH RESET');
+      await readAllSwatches();
       toast('Fixed palettes reset to factory', 'success');
-      await readAllSwatchNames();
     } catch (e) { toast('SWATCH RESET failed: ' + e.message, 'error'); }
   }
 
@@ -387,7 +387,7 @@
         const k = (n + h / 60) % 6;
         return Math.round(255 * (1 - Math.max(0, Math.min(k, 4 - k, 1))));
       };
-      input.value = rgbToHex(f(5), f(3), f(1));
+      input.value = MK.rgbToHex(f(5), f(3), f(1));
     });
   }
 
@@ -398,7 +398,7 @@
     const b = hexToRgb(inputs[count - 1].value);
     for (let i = 0; i < count; ++i) {
       const t = i / (count - 1);
-      inputs[i].value = rgbToHex(...a.map((v, c) => Math.round(v + (b[c] - v) * t)));
+      inputs[i].value = MK.rgbToHex(...a.map((v, c) => Math.round(v + (b[c] - v) * t)));
     }
   }
 
@@ -408,33 +408,35 @@
     ['ui-nav-ms', 'nav_ms', 'NAV_MS'], ['ui-nav-every', 'nav_every', 'NAV_EVERY'],
   ];
 
+  function fillUi(values) {
+    if (!values) return;
+    for (const [id, key] of UI_FIELDS) $('#' + id).value = values[key];
+  }
+
   async function readUiFx() {
     try {
-      const res = await send('GET UI', { timeoutMs: 5000 });
-      const line = res.lines[0] || '';
-      for (const [id, key] of UI_FIELDS) {
-        const m = new RegExp(`\\b${key}=(\\d+)`).exec(line);
-        if (m) $('#' + id).value = m[1];
-      }
+      const values = MK.parseUi((await send('GET UI', { timeoutMs: 5000 })).lines[0]);
+      if (!values) throw new Error('unexpected reply');
+      ui().state().ui = values;
+      fillUi(values);
     } catch (e) { toast('GET UI failed: ' + e.message, 'error'); }
   }
 
   async function writeUiFx() {
     try {
-      for (const [id, , field] of UI_FIELDS) {
-        const el = $('#' + id);
-        if (el.value === '') continue;
-        await send(`SET UI ${field} ${num(el, 0)}`);
-      }
+      for (const [id, , field] of UI_FIELDS) await send(`SET UI ${field} ${num($('#' + id), 0)}`);
+      await readUiFx();
       toast('Picker LED effects written', 'success');
     } catch (e) { toast('SET UI failed: ' + e.message, 'error'); }
   }
 
-  // ------------------------------------------------------------------
-  // Multikey slots
+  async function reloadAfterSlot(message) {
+    await ui().reload();
+    toast(message, 'success');
+  }
+
   function buildSlots() {
     const root = $('#mk-slots');
-    if (!root) return;
     root.innerHTML = '';
     for (let i = 0; i < 6; ++i) {
       const save = document.createElement('button');
@@ -448,62 +450,127 @@
       load.className = 'btn small needs-conn';
       load.textContent = `LOAD ${i + 1}`;
       load.onclick = async () => {
-        try { await send(`MULTIKEY SLOT LOAD ${i + 1}`); toast(`Multikey slot ${i + 1} loaded`, 'success'); }
+        try { await send(`MULTIKEY SLOT LOAD ${i + 1}`); await reloadAfterSlot(`Multikey slot ${i + 1} loaded`); }
         catch (e) { toast(e.message, 'error'); }
       };
-      root.appendChild(save);
-      root.appendChild(load);
+      root.append(save, load);
     }
   }
 
-  // ------------------------------------------------------------------
-  function wire() {
-    if (!ui()) return; // app.js failed to load; nothing to attach to.
+  function buildFirmwarePresets() {
+    const root = $('#fw-preset-slots');
+    root.innerHTML = '';
+    for (let i = 0; i < 6; ++i) {
+      const row = document.createElement('div');
+      row.className = 'row wrap fw-preset-row';
+      const status = document.createElement('span');
+      status.id = `fw-preset-status-${i}`;
+      status.className = 'mono';
+      status.textContent = `Slot ${i + 1}: ?`;
+      const save = document.createElement('button');
+      save.className = 'btn small needs-conn';
+      save.textContent = 'Save';
+      save.onclick = async () => {
+        try {
+          if (!await ui().uiConfirm(`Overwrite firmware preset slot ${i + 1} with the current global and LED settings?`, 'Save', true)) return;
+          await send(`PRESET SAVE ${i + 1}`);
+          await readFirmwarePresets();
+          toast(`Firmware preset ${i + 1} saved`, 'success');
+        } catch (e) { toast(e.message, 'error'); }
+      };
+      const load = document.createElement('button');
+      load.className = 'btn small needs-conn';
+      load.textContent = 'Load';
+      load.onclick = async () => {
+        try {
+          if (!await ui().uiConfirm(`Load firmware preset slot ${i + 1}? Current global and LED settings will be replaced.`, 'Load', false)) return;
+          await send(`PRESET LOAD ${i + 1}`);
+          await reloadAfterSlot(`Firmware preset ${i + 1} loaded`);
+        } catch (e) { toast(e.message, 'error'); }
+      };
+      row.append(status, save, load);
+      root.appendChild(row);
+    }
+  }
 
+  async function readFirmwarePresets() {
+    try {
+      const res = await send('PRESET LIST', { ends: 1, timeoutMs: 5000 });
+      const occupied = [];
+      for (const line of res.lines) {
+        const match = /^SLOT (\d+) (SET|EMPTY)$/.exec(line);
+        if (match) occupied[+match[1] - 1] = match[2] === 'SET';
+      }
+      for (let i = 0; i < 6; ++i) {
+        $(`#fw-preset-status-${i}`).textContent = `Slot ${i + 1}: ${occupied[i] === undefined ? '?' : occupied[i] ? 'SET' : 'EMPTY'}`;
+      }
+    } catch (e) { toast('PRESET LIST failed: ' + e.message, 'error'); }
+  }
+
+  function refresh(state) {
+    fillGlobals(state.globals);
+    fillLed3(state.led);
+    rebuildLayerOptions(state);
+    loadPaletteDrafts(state.palettes);
+    const index = +$('#sw-index').value || 0;
+    for (const swatch of state.swatches || []) {
+      const option = $('#sw-index').options[swatch.index];
+      if (option) option.textContent = `${swatch.index + 1} ${swatch.name || 'UNNAMED'}`;
+    }
+    showSwatch(state.swatches[index]);
+    fillUi(state.ui);
+  }
+
+  function wire() {
+    if (!ui()) return;
     buildPaletteUi();
     buildSwatchUi();
     buildSlots();
+    buildFirmwarePresets();
 
-    // Nav key inputs
     const navRoot = $('#g-navkeys');
     NAV_NAMES.forEach((name, i) => {
       const label = document.createElement('label');
       label.className = 'field';
-      label.innerHTML = `${name} key <input id="g-nav-${i}" type="number" min="0" max="34" step="1" style="width:5em">`;
+      label.innerHTML = `${name} picture key <input id="g-nav-${i}" type="number" min="1" max="35" step="1" style="width:5em">`;
       navRoot.appendChild(label);
     });
-
-    // Layer select for per-layer LED
-    const layerSel = $('#l3-layer');
-    layerSel.innerHTML = '';
-    const layers = Math.max(1, ui().layerCount ? ui().layerCount() : 8);
-    for (let i = 0; i < layers; ++i) {
-      const opt = document.createElement('option');
-      opt.value = String(i);
-      opt.textContent = `${i + 1} ${ui().layerName ? ui().layerName(i) || '' : ''}`;
-      layerSel.appendChild(opt);
-    }
 
     $('#btn-globals-read').onclick = readGlobals;
     $('#btn-globals-write').onclick = writeGlobals;
     $('#btn-led3-read').onclick = readLed3;
     $('#btn-led3-write').onclick = writeLed3;
     $('#btn-led3-layer-write').onclick = writeLedLayer;
-    layerSel.onchange = readLedLayer;
+    $('#l3-layer').onchange = readLedLayer;
     $('#btn-pal-read').onclick = readPalette;
     $('#btn-pal-write').onclick = writePalette;
-    $('#pal-index').onchange = () => { };
-    $('#sw-index').onchange = () => {
-      const cached = swatchCache[+$('#sw-index').value];
-      if (cached) showSwatch(cached); else readSwatch();
+    $('#pal-index').onchange = () => { syncPaletteDraftFromUi(); renderPalette(); };
+    $('#btn-pal-add').onclick = () => {
+      syncPaletteDraftFromUi();
+      const palette = currentPalette();
+      if (!palette.colors.length) palette.colors.push('#000000', '#ffffff');
+      else if (palette.colors.length < 8) palette.colors.push(palette.colors[palette.colors.length - 1]);
+      renderPalette();
     };
-    $('#btn-sw-read').onclick = readAllSwatchNames;
+    $('#btn-pal-delete').onclick = () => {
+      syncPaletteDraftFromUi();
+      currentPalette().colors.pop();
+      currentPalette().count = currentPalette().colors.length;
+      renderPalette();
+    };
+    $('#btn-pal-clear').onclick = () => { currentPalette().colors = []; renderPalette(); };
+    $('#sw-index').onchange = () => showSwatch(ui().state().swatches[+$('#sw-index').value]);
+    $('#btn-sw-read').onclick = readAllSwatches;
     $('#btn-sw-write').onclick = writeSwatch;
     $('#btn-sw-reset').onclick = resetSwatches;
     $('#btn-sw-hues').onclick = fillHues;
     $('#btn-sw-fade').onclick = fillFade;
     $('#btn-ui-read').onclick = readUiFx;
     $('#btn-ui-write').onclick = writeUiFx;
+    $('#btn-fw-presets-read').onclick = readFirmwarePresets;
+    $('.tab[data-tab="presets"]').addEventListener('click', () => {
+      if (client() && client().port) readFirmwarePresets();
+    });
     $('#btn-mk-push').onclick = async () => {
       try { await send('MULTIKEY PUSH'); toast('Config pushed to slaves', 'success'); }
       catch (e) { toast(e.message, 'error'); }
@@ -512,11 +579,9 @@
     wireFader($('#l3-brightness'), $('#l3-brightness-val'), 50);
     wireFader($('#l3-backlight'), $('#l3-backlight-val'), 0);
     wireFader($('#l3-layer-bright'), $('#l3-layer-bright-val'), 255);
+    window.MKConfigUI = { refresh, readFirmwarePresets };
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', wire);
-  } else {
-    wire();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+  else wire();
 })();

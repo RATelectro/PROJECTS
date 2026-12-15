@@ -9,13 +9,11 @@
 
 (function () {
   const MK = window.MK;
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '2.0.0';
   const BACKUP_LIMIT = 100;
-  const PROTOCOL_SUPPORTED = 1;
+  const PROTOCOL_SUPPORTED = 2;
 
-  // ---------------------------------------------------------------------------
-  // State
-  // ---------------------------------------------------------------------------
+  /* State */
 
   const model = {
     info: null,
@@ -26,6 +24,11 @@
     holdMs: MK.DEFAULT_HOLD_MS,
     keymaps: [],
     led: null,
+    globals: null,
+    layerLed: [],
+    palettes: [],
+    swatches: [],
+    ui: null,
   };
 
   let snapshot = null;          // last state read from the device (diff baseline)
@@ -35,9 +38,7 @@
 
   const ui = { monitorTimer: null, busyDepth: 0 };
 
-  // ---------------------------------------------------------------------------
-  // Small DOM helpers
-  // ---------------------------------------------------------------------------
+  /* Small DOM helpers */
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -61,9 +62,7 @@
 
   function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-  // ---------------------------------------------------------------------------
-  // Toasts and log
-  // ---------------------------------------------------------------------------
+  /* Toasts and log */
 
   function toast(msg, kind, durationMs) {
     const t = el('div', 'toast' + (kind ? ' ' + kind : ''), msg);
@@ -89,9 +88,7 @@
     dot.className = 'dot ' + dotCls;
   }
 
-  // ---------------------------------------------------------------------------
-  // IndexedDB (backups + presets)
-  // ---------------------------------------------------------------------------
+  /* IndexedDB (backups + presets) */
 
   const idb = (() => {
     const DB = 'multikey-configurator';
@@ -156,13 +153,13 @@
     while (all.length > BACKUP_LIMIT) await idb.remove('backups', all.shift().id);
   }
 
-  // ---------------------------------------------------------------------------
-  // Serial client
-  // ---------------------------------------------------------------------------
+  /* Serial client */
 
-  // Derives the expected first reply line for a command from the command text.
-  // Replies that don't match are foreign strays (late replies from lost commands
-  // or boot noise) and can never complete the wrong command.
+  /*
+   * Derives the expected first reply line for a command from the command text.
+   * Replies that don't match are foreign strays (late replies from lost commands
+   * or boot noise) and can never complete the wrong command.
+   */
   function expectPattern(cmd) {
     const words = cmd.trim().toUpperCase().split(/\s+/);
     const w0 = words[0];
@@ -173,22 +170,26 @@
     if (w0 === 'DUMP') return /^OK KEYMAP/;
     if (w0 === 'HELLO') return /^OK LED HELLO/;
     if (w0 === 'GET') {
-      // Replies drop the GET: GET KEYMAP -> "OK KEYMAP ...", GET KEY -> "OK KEY layer=..."
+      /* Replies drop the GET: GET KEYMAP -> "OK KEYMAP ...", GET KEY -> "OK KEY layer=..." */
       const sub = words[1] || '';
       if (sub === 'KEY') return /^OK KEY layer=/;
       return new RegExp('^OK ' + sub.replace(/[.*+?^${}()|[\]\\]/g, '') + '\\b');
     }
     if (w0 === 'SET' || w0 === 'LED') {
-      // LED STATUS is the exception: the firmware replies "OK LED enabled=...",
-      // while all other LED subcommands reply "OK LED <SUB>".
+      /*
+       * LED STATUS is the exception: the firmware replies "OK LED enabled=...",
+       * while all other LED subcommands reply "OK LED <SUB>".
+       */
       if (w0 === 'LED' && words[1] === 'STATUS') return /^OK LED enabled=/;
       return new RegExp('^OK ' + w0 + ' ' + (words[1] || '') + '\\b');
     }
     return new RegExp('^OK ' + w0 + '\\b');
   }
 
-  // For SET KEY commands, the reply echoes layer/index — verify them so a late
-  // reply from a previous SET KEY (same shape) can't cascade through the queue.
+  /*
+   * For SET KEY commands, the reply echoes layer/index — verify them so a late
+   * reply from a previous SET KEY (same shape) can't cascade through the queue.
+   */
   function makeVerifyLine(cmd) {
     const m = /^SET KEY (\d+) (\d+)\b/i.exec(cmd.trim());
     if (!m) return null;
@@ -208,6 +209,8 @@
       this.queue = Promise.resolve();
       this.pending = null;
       this.reading = false;
+      this.readLoop = null;
+      this.reader = null;
       this.closing = false;
     }
 
@@ -219,23 +222,38 @@
       this.closing = false;
     }
 
-    async startReading() {
+    startReading() {
+      if (this.readLoop) return this.readLoop;
+      const port = this.port;
       this.reading = true;
-      while (this.port && this.port.readable) {
-        const reader = this.port.readable.getReader();
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (value) this.onBytes(value);
+      const loop = (async () => {
+        while (this.port === port && port.readable) {
+          let reader = null;
+          try {
+            reader = port.readable.getReader();
+            this.reader = reader;
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) return;
+              if (value) this.onBytes(value);
+            }
+          } catch (err) {
+            if (!this.closing) log('Serial read error: ' + err.message, 'err');
+            break;
+          } finally {
+            if (this.reader === reader) this.reader = null;
+            try { if (reader) reader.releaseLock(); } catch (_) { /* noop */ }
           }
-        } catch (err) {
-          if (!this.closing) log('Serial read error: ' + err.message, 'err');
-        } finally {
-          try { reader.releaseLock(); } catch (_) { /* noop */ }
         }
-      }
-      this.reading = false;
+      })();
+      this.readLoop = loop;
+      loop.then(() => {
+        if (this.readLoop === loop) {
+          this.readLoop = null;
+          this.reading = false;
+        }
+      });
+      return loop;
     }
 
     onBytes(bytes) {
@@ -258,9 +276,11 @@
       }
     }
 
-    // Waits for the firmware boot banner "OK READY ..." that the keyboard prints
-    // when it resets on port open. Resolves true if seen, false on timeout
-    // (board was already running — nothing printed).
+    /*
+     * Waits for the firmware boot banner "OK READY ..." that the keyboard prints
+     * when it resets on port open. Resolves true if seen, false on timeout
+     * (board was already running — nothing printed).
+     */
     waitForBanner(timeoutMs) {
       return new Promise((resolve) => {
         const p = {
@@ -273,7 +293,7 @@
               resolve(true);
               return;
             }
-            // Other boot noise before the banner: swallow it.
+            /* Other boot noise before the banner: swallow it. */
           },
         };
         const timer = setTimeout(() => {
@@ -284,11 +304,13 @@
       });
     }
 
-    // Sends one command and waits for its reply. Options:
-    //   ends: number of `END ...` lines expected (multi-line replies). null = single-line reply.
-    //   expect: regex the first reply line must match (defaults to expectPattern(cmd)).
-    //   verifyLine: extra check on the final line for single-line replies.
-    //   timeoutMs, quiet: suppress rx logging (used by the live monitor).
+    /*
+     * Sends one command and waits for its reply. Options:
+     *   ends: number of `END ...` lines expected (multi-line replies). null = single-line reply.
+     *   expect: regex the first reply line must match (defaults to expectPattern(cmd)).
+     *   verifyLine: extra check on the final line for single-line replies.
+     *   timeoutMs, quiet: suppress rx logging (used by the live monitor).
+     */
     send(cmd, opts) {
       const task = () => this.execute(cmd, opts || {});
       this.queue = this.queue.then(task, task);
@@ -325,8 +347,10 @@
                 lines.push(line);
                 return fail(new Error(`${cmd}: ${line}`));
               }
-              // Drop foreign lines: boot banner leftovers and late replies from
-              // previously timed-out commands can never satisfy this command.
+              /*
+               * Drop foreign lines: boot banner leftovers and late replies from
+               * previously timed-out commands can never satisfy this command.
+               */
               if (!expect.test(line)) return;
               lines.push(line);
               if (ends === null) {
@@ -354,7 +378,7 @@
       });
     }
 
-    // Console use: send a command, collect every line for a fixed window.
+    /* Console use: send a command, collect every line for a fixed window. */
     sendRaw(cmd, waitMs) {
       const task = () => new Promise((resolve) => {
         log('→ ' + cmd, 'tx');
@@ -377,20 +401,25 @@
 
     async close() {
       const port = this.port;
+      const loop = this.readLoop;
+      const reader = this.reader;
       this.port = null;
       this.pending = null;
       this.closing = true;
       try { if (this.writer) this.writer.releaseLock(); } catch (_) { /* noop */ }
       this.writer = null;
-      try { await port.close(); } catch (_) { /* noop */ }
+      try { if (reader) await reader.cancel(); } catch (_) { /* noop */ }
+      try { if (loop) await loop; } catch (_) { /* noop */ }
+      this.reader = null;
+      this.readLoop = null;
+      this.reading = false;
+      try { if (port) await port.close(); } catch (_) { /* noop */ }
     }
   }
 
   const client = new SerialClient();
 
-  // ---------------------------------------------------------------------------
-  // Busy overlay / progress
-  // ---------------------------------------------------------------------------
+  /* Busy overlay / progress */
 
   function busyPush(label) {
     ui.busyDepth++;
@@ -415,9 +444,7 @@
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Generic confirm / prompt modals
-  // ---------------------------------------------------------------------------
+  /* Generic confirm / prompt modals */
 
   function uiConfirm(message, okText, danger) {
     return new Promise((resolve) => {
@@ -473,9 +500,7 @@
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Connect / read
-  // ---------------------------------------------------------------------------
+  /* Connect / read */
 
   async function connect() {
     if (!navigator.serial) return;
@@ -487,17 +512,19 @@
     }
     try {
       busyPush('Connecting…');
-      // Reopening an already-open port throws; reuse it instead.
+      /* Reopening an already-open port throws; reuse it instead. */
       if (!(client.port === port && port.opened)) {
         await port.open({ baudRate: 115200 });
       }
       client.attach(port);
       client.startReading();
 
-      // Opening the port usually resets the ESP32-C3: it boots for ~1 s and
-      // prints an "OK READY" banner, and commands sent during boot are lost.
-      // Wait for the banner (short wait — if the board was already running it
-      // prints nothing), then PING with retries until the board answers.
+      /*
+       * Opening the port usually resets the ESP32-C3: it boots for ~1 s and
+       * prints an "OK READY" banner, and commands sent during boot are lost.
+       * Wait for the banner (short wait — if the board was already running it
+       * prints nothing), then PING with retries until the board answers.
+       */
       const sawBanner = await client.waitForBanner(2000);
       if (sawBanner) log('Keyboard booted, waiting for it to accept commands…', 'info');
       let pong = false;
@@ -534,7 +561,7 @@
       log('Connect failed: ' + err.message, 'err');
       toast('Connect failed: ' + err.message, 'error');
       setConnText('Not connected', 'dot-off');
-      // Close the port so the next Connect attempt starts clean.
+      /* Close the port so the next Connect attempt starts clean. */
       await client.close().catch(() => {});
     } finally {
       busyPop();
@@ -563,15 +590,15 @@
     return true;
   }
 
-  // ---------------------------------------------------------------------------
-  // Keymap reading (loss-tolerant)
-  // ---------------------------------------------------------------------------
-  //
-  // Large `GET KEYMAP ALL` replies (~9 KB dumped at once) can lose bytes: the
-  // ESP32-C3 USB-CDC TX buffer is small and the firmware prints blocks as fast
-  // as it can. Single-line replies (GET KEY, LED STATUS, SET ...) are tiny and
-  // safe. So: try the fast full dump first, validate it, retry, then fall back
-  // to per-layer reads, and finally to per-key reads.
+  /*
+   * Keymap reading (loss-tolerant)
+   *
+   * Large `GET KEYMAP ALL` replies (~9 KB dumped at once) can lose bytes: the
+   * ESP32-C3 USB-CDC TX buffer is small and the firmware prints blocks as fast
+   * as it can. Single-line replies (GET KEY, LED STATUS, SET ...) are tiny and
+   * safe. So: try the fast full dump first, validate it, retry, then fall back
+   * to per-layer reads, and finally to per-key reads.
+   */
 
   function validLayer(layer, keys) {
     return Array.isArray(layer) && layer.length === keys && layer.every((a) => !!a);
@@ -589,7 +616,7 @@
   }
 
   async function readKeymapsRobust(layerCount, keys) {
-    // Fast path: one big dump, retried while it fails validation.
+    /* Fast path: one big dump, retried while it fails validation. */
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const res = await client.send('GET KEYMAP ALL', { ends: layerCount, timeoutMs: 8000 });
@@ -603,7 +630,7 @@
       }
     }
 
-    // Fallback: per-layer reads (smaller replies), key-by-key as last resort.
+    /* Fallback: per-layer reads (smaller replies), key-by-key as last resort. */
     log('Falling back to per-layer keymap reads', 'warn');
     const keymaps = [];
     for (let l = 0; l < layerCount; l++) {
@@ -627,10 +654,43 @@
     return keymaps;
   }
 
+  async function readAuxiliaryFromDevice(layerCount) {
+    const led = MK.parseLedStatus((await client.send('LED STATUS', { timeoutMs: 5000 })).lines[0]);
+    if (!led) throw new Error('Unexpected LED STATUS reply');
+    const globals = MK.parseGlobals((await client.send('GET GLOBAL', { timeoutMs: 5000 })).lines[0]);
+    if (!globals) throw new Error('Unexpected GET GLOBAL reply');
+    const uiSettings = MK.parseUi((await client.send('GET UI', { timeoutMs: 5000 })).lines[0]);
+    if (!uiSettings) throw new Error('Unexpected GET UI reply');
+
+    const layerLed = [];
+    for (let layer = 0; layer < layerCount; ++layer) {
+      const settings = MK.parseLedLayer((await client.send(`GET LEDLAYER ${layer}`)).lines[0]);
+      if (!settings || settings.layer !== layer) throw new Error(`Unexpected GET LEDLAYER ${layer} reply`);
+      layerLed.push(settings);
+    }
+    const palettes = [];
+    for (let index = 0; index < 16; ++index) {
+      const res = await client.send(`GET PALETTE ${index}`, { ends: 1, timeoutMs: 5000 });
+      const palette = MK.parsePalette(res.lines);
+      if (!palette || palette.index !== index) throw new Error(`Unexpected GET PALETTE ${index} reply`);
+      palettes.push(palette);
+    }
+    const swatches = [];
+    for (let index = 0; index < 8; ++index) {
+      const swatch = MK.parseSwatch((await client.send(`GET SWATCH ${index}`, { timeoutMs: 5000 })).lines[0]);
+      if (!swatch || swatch.index !== index) throw new Error(`Unexpected GET SWATCH ${index} reply`);
+      swatches.push(swatch);
+    }
+    return { led, globals, layerLed, palettes, swatches, ui: uiSettings };
+  }
+
   async function readAllFromDevice() {
     const infoRes = await client.send('INFO');
     const info = MK.parseInfo(infoRes.lines[0]);
     if (!info) throw new Error('Unexpected INFO reply');
+    if (info.protocol !== PROTOCOL_SUPPORTED) {
+      throw new Error(`Unsupported firmware protocol ${info.protocol}; this configurator requires protocol ${PROTOCOL_SUPPORTED}`);
+    }
 
     const layersRes = await client.send('GET LAYERS', { ends: 1 });
     const layers = MK.parseGetLayers(layersRes.lines);
@@ -641,8 +701,7 @@
     let hold = MK.DEFAULT_HOLD_MS;
     try { hold = MK.parseHold((await client.send('GET HOLD')).lines[0]) ?? hold; } catch (_) { /* keep default */ }
 
-    let led = null;
-    try { led = MK.parseLedStatus((await client.send('LED STATUS', { timeoutMs: 5000 })).lines[0]); } catch (_) { /* optional */ }
+    const auxiliary = await readAuxiliaryFromDevice(layers.count);
 
     model.info = info;
     model.layerCount = layers.count;
@@ -651,9 +710,9 @@
     model.activeLayer = layers.active;
     model.holdMs = hold;
     model.keymaps = keymaps;
-    model.led = led;
+    Object.assign(model, auxiliary);
 
-    // grow local storage to the device maximum so higher layers can be edited
+    /* grow local storage to the device maximum so higher layers can be edited */
     for (let l = model.layerCount; l < info.maxLayers; l++) {
       model.keymaps[l] = MK.emptyLayer(info.keys);
       model.layerNames[l] = `layer ${l + 1}`;
@@ -687,9 +746,7 @@
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Flash flow (with mandatory backup)
-  // ---------------------------------------------------------------------------
+  /* Flash flow (with mandatory backup) */
 
   async function createBackupOnDevice() {
     busyProgress(0, 0, 'Dumping current keymap…');
@@ -697,8 +754,7 @@
     const layers = MK.parseGetLayers(layersRes.lines);
     const keymaps = await readKeymapsRobust(layers.count, model.info ? model.info.keys : 35);
     const hold = MK.parseHold((await client.send('GET HOLD')).lines[0]);
-    let led = null;
-    try { led = MK.parseLedStatus((await client.send('LED STATUS', { timeoutMs: 5000 })).lines[0]); } catch (_) { /* optional */ }
+    const auxiliary = await readAuxiliaryFromDevice(layers.count);
     return MK.makeBackupRecord({
       info: model.info,
       layerCount: layers.count,
@@ -706,13 +762,15 @@
       baseLayer: layers.base,
       holdMs: hold == null ? MK.DEFAULT_HOLD_MS : hold,
       keymaps,
-      led,
+      ...auxiliary,
     });
   }
 
-  // Flashes `target` (a model-like object) to the keyboard.
-  // Creates a backup first — never flashes without one.
-  async function flashModel(target, purpose) {
+  /*
+   * Flashes `target` (a model-like object) to the keyboard.
+   * Creates a backup first — never flashes without one.
+   */
+  async function flashModel(target, purpose, existingBackup) {
     busyPush(purpose || 'Flashing keymap…');
     try {
       const diff = MK.computeDiff(snapshot, target);
@@ -726,14 +784,16 @@
         return true;
       }
 
-      // 1. Mandatory backup of the current keymap before flashing.
+      /* 1. Mandatory full backup of the current device before flashing. */
       busyProgress(0, 0, 'Creating backup…');
-      const backup = await createBackupOnDevice();
-      await addBackupRecord(backup);
-      log(`Backup created (${fmtDate(backup.createdAt)})`, 'info');
-      renderBackups();
+      const backup = existingBackup || await createBackupOnDevice();
+      if (!existingBackup) {
+        await addBackupRecord(backup);
+        log(`Backup created (${fmtDate(backup.createdAt)})`, 'info');
+        renderBackups();
+      }
 
-      // 2. Apply changes.
+      /* 2. Apply changes. */
       let total = diff.keyChanges.length + diff.names.length + (diff.holdMs !== null ? 1 : 0) +
                   (diff.baseLayer !== null ? 1 : 0) + 2; // + verify + save
       if (diff.layerCountChanged) total += 2;            // count cmd + metadata re-read
@@ -742,7 +802,7 @@
       if (diff.layerCountChanged) {
         busyProgress(++done, total, `Enabling ${target.layerCount} layer(s)…`);
         await client.send(`SET LAYER_COUNT ${target.layerCount}`);
-        // Newly enabled layers reveal names stored on the device — sync them.
+        /* Newly enabled layers reveal names stored on the device — sync them. */
         const layersRes = await client.send('GET LAYERS', { ends: 1 });
         const layers = MK.parseGetLayers(layersRes.lines);
         for (let l = 0; l < layers.count; l++) target.layerNames[l] = layers.names[l];
@@ -767,7 +827,7 @@
         await client.send(`SET LAYER ${diff.baseLayer}`);
       }
 
-      // 3. Verify before saving.
+      /* 3. Verify before saving. */
       busyProgress(++done, total, 'Verifying…');
       const written = await readKeymapsRobust(target.layerCount, target.keymaps[0] ? target.keymaps[0].length : 35);
       let mismatch = null;
@@ -784,7 +844,7 @@
         return false;
       }
 
-      // 4. Persist.
+      /* 4. Persist. */
       busyProgress(++done, total, 'Saving to flash…');
       await client.send('SAVE ALL', { timeoutMs: 10000 });
       const dirty = MK.parseDirty((await client.send('GET DIRTY')).lines[0]);
@@ -792,7 +852,7 @@
         log(`Warning: device still reports unsaved changes (mask=0x${dirty.mask.toString(16)})`, 'warn');
       }
 
-      // 5. Re-sync local state from the device.
+      /* 5. Re-sync local state from the device. */
       await readAllFromDevice();
       renderAll();
       log('Keymap saved to flash', 'info');
@@ -812,9 +872,7 @@
     await flashModel(model, 'Flashing keymap…');
   }
 
-  // ---------------------------------------------------------------------------
-  // Keymap tab rendering
-  // ---------------------------------------------------------------------------
+  /* Keymap tab rendering */
 
   function markDirtyAndRender() {
     renderDirty();
@@ -879,10 +937,12 @@
     return '';
   }
 
-  // Keys are drawn in the physical orientation from the schematic: 7 columns
-  // (matrix rows) wide by 5 rows (matrix cols) tall, numbered 1..35
-  // left-to-right top-to-bottom. Picture position n (0-based) maps to firmware
-  // index i as i = (n % rows) * cols + floor(n / rows).
+  /*
+   * Keys are drawn in the physical orientation from the schematic: 7 columns
+   * (matrix rows) wide by 5 rows (matrix cols) tall, numbered 1..35
+   * left-to-right top-to-bottom. Picture position n (0-based) maps to firmware
+   * index i as i = (n % rows) * cols + floor(n / rows).
+   */
   function firmwareIndex(n, rows, cols) {
     return (n % rows) * cols + Math.floor(n / rows);
   }
@@ -924,9 +984,7 @@
     renderDirty();
   }
 
-  // ---------------------------------------------------------------------------
-  // Key editor modal
-  // ---------------------------------------------------------------------------
+  /* Key editor modal */
 
   let kmState = null;
 
@@ -1108,9 +1166,7 @@
     markDirtyAndRender();
   }
 
-  // ---------------------------------------------------------------------------
-  // LED tab
-  // ---------------------------------------------------------------------------
+  /* LED tab */
 
   function fillSelect(sel, names) {
     sel.innerHTML = '';
@@ -1143,7 +1199,7 @@
   }
 
   async function ledCommand(cmd, update) {
-    if (!connected) { toast('Not connected', 'error'); renderLedTab(); return; }
+    if (!ensureConnected()) { renderLedTab(); return; }
     try {
       await client.send(cmd);
       if (update && model.led) Object.assign(model.led, update);
@@ -1155,18 +1211,19 @@
   }
 
   async function readLed() {
-    if (!connected) { toast('Not connected', 'error'); return; }
+    if (!ensureConnected()) return;
     try {
-      model.led = MK.parseLedStatus((await client.send('LED STATUS')).lines[0]);
+      const led = MK.parseLedStatus((await client.send('LED STATUS')).lines[0]);
+      if (!led) throw new Error('unexpected reply');
+      model.led = led;
       paintLed();
+      if (window.MKConfigUI) window.MKConfigUI.refresh(model);
     } catch (err) {
       toast('LED STATUS failed: ' + err.message, 'error');
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Device tab
-  // ---------------------------------------------------------------------------
+  /* Device tab */
 
   function renderDeviceTab() {
     const t = $('#info-table');
@@ -1192,8 +1249,10 @@
     const info = model.info;
     if (!info) { g.innerHTML = ''; return; }
     if (!g.childNodes.length) {
-      // Same physical orientation as the keymap grid: picture keys 1..35
-      // left-to-right top-to-bottom, each cell remembering its firmware index.
+      /*
+       * Same physical orientation as the keymap grid: picture keys 1..35
+       * left-to-right top-to-bottom, each cell remembering its firmware index.
+       */
       g.style.gridTemplateColumns = `repeat(${info.rows}, 44px)`;
       for (let n = 0; n < info.keys; n++) {
         const d = el('div', 'mon-key', String(n + 1));
@@ -1240,9 +1299,7 @@
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Presets tab
-  // ---------------------------------------------------------------------------
+  /* Presets tab */
 
   function download(filename, text) {
     const a = document.createElement('a');
@@ -1310,6 +1367,7 @@
     model.layerCount = data.layerCount;
     model.layerNames = data.layerNames.slice();
     model.holdMs = data.holdMs;
+    model.baseLayer = data.baseLayer || 0;
     model.keymaps = MK.clone(data.keymaps);
     if (selLayer >= model.layerCount) selLayer = 0;
     renderKeymapTab();
@@ -1344,6 +1402,7 @@
           layerCount: model.layerCount,
           layerNames: model.layerNames.slice(0, model.layerCount),
           holdMs: model.holdMs,
+          baseLayer: model.baseLayer,
           keymaps: MK.clone(model.keymaps.slice(0, model.layerCount)),
         };
     await idb.add('presets', { kind, name, createdAt: Date.now(), multikey: !!document.querySelector('#preset-multikey')?.checked, data });
@@ -1358,7 +1417,7 @@
     if (json && json.kind === 'preset') recs.push(json);
     else if (json && Array.isArray(json.presets)) recs.push(...json.presets.filter((p) => p && p.kind));
     else if (json && (json.kind === 'backup' || json.keymaps)) {
-      // A backup file or plain keymap data: import as a full keymap preset.
+      /* A backup file or plain keymap data: import as a full keymap preset. */
       const norm = MK.normalizeKeymapData(json, model.info ? model.info.keys : 35);
       if (!norm.ok) { toast('Import failed: ' + norm.error, 'error'); return; }
       recs.push({ kind: 'keymap', name: json.kind === 'backup' ? `Backup ${fmtDate(json.createdAt || Date.now())}` : file.name, data: norm.value });
@@ -1371,9 +1430,7 @@
     toast(`Imported ${recs.length} preset(s)`, 'success');
   }
 
-  // ---------------------------------------------------------------------------
-  // Backups tab
-  // ---------------------------------------------------------------------------
+  /* Backups tab */
 
   async function renderBackups() {
     const list = $('#backup-list');
@@ -1390,8 +1447,8 @@
       item.appendChild(el('span', 'li-icon', '💾'));
       item.appendChild(el('span', 'li-name', fmtDate(rec.createdAt)));
       item.appendChild(el('span', 'li-meta',
-        `fw ${rec.device && rec.device.version ? rec.device.version : '?'} · ${rec.layerCount} layer(s) · ` +
-        `${rec.keymaps ? rec.keymaps.length : 0} layer dump · hold ${rec.holdMs} ms`));
+        `fw ${rec.device && rec.device.version ? rec.device.version : '?'} · ${rec.schemaVersion === 2 ? 'full configuration' : 'legacy keymap'} · ` +
+        `${rec.layerCount} layer(s) · hold ${rec.holdMs} ms`));
       const actions = el('div', 'li-actions');
       const restore = el('button', 'btn small primary', 'Restore');
       restore.disabled = !connected;
@@ -1411,14 +1468,62 @@
     }
   }
 
+  function auxiliaryRestoreCommands(rec) {
+    if (rec.schemaVersion !== 2 || !rec.led || !rec.globals || !rec.ui ||
+        !Array.isArray(rec.layerLed) || rec.layerLed.length !== rec.layerCount ||
+        !Array.isArray(rec.palettes) || rec.palettes.length !== 16 ||
+        !Array.isArray(rec.swatches) || rec.swatches.length !== 8) {
+      throw new Error('This is not a complete protocol-2 configuration backup');
+    }
+    return [
+      ...MK.globalsRestoreCommands(rec.globals),
+      ...MK.ledRestoreCommands(rec.led),
+      ...MK.layerLedRestoreCommands(rec.layerLed),
+      ...rec.palettes.map((palette) => MK.paletteRestoreCommand(palette)),
+      ...rec.swatches.flatMap((swatch) => MK.swatchRestoreCommands(swatch)),
+      ...MK.uiRestoreCommands(rec.ui),
+      'SAVE ALL',
+    ];
+  }
+
+  async function restoreAuxiliary(rec, commands) {
+    commands = commands || auxiliaryRestoreCommands(rec);
+    busyPush('Restoring configuration…');
+    try {
+      for (let i = 0; i < commands.length; ++i) {
+        busyProgress(i + 1, commands.length, 'Restoring configuration…');
+        await client.send(commands[i], { timeoutMs: commands[i] === 'SAVE ALL' ? 10000 : 5000 });
+      }
+      await readAllFromDevice();
+      renderAll();
+      toast('Full configuration restored', 'success');
+    } catch (err) {
+      log('Configuration restore incomplete: ' + err.message, 'err');
+      toast('Configuration restore incomplete: ' + err.message, 'error', 10000);
+    } finally {
+      busyPop();
+    }
+  }
+
   async function restoreBackup(rec) {
     if (!ensureConnected()) return;
     if (!(await uiConfirm(
-      `Restore the keymap backed up at ${fmtDate(rec.createdAt)}?\nThe current keymap will be backed up first.`,
+      `Restore the full configuration backed up at ${fmtDate(rec.createdAt)}?\nThe current configuration will be backed up first.`,
       'Restore', false))) return;
+    if (rec.schemaVersion !== 2) {
+      toast('This backup uses the old keymap-only format and cannot be restored as a full configuration.', 'error');
+      return;
+    }
     const keys = model.info ? model.info.keys : 35;
     const norm = MK.normalizeKeymapData(rec, keys, model.info ? model.info.maxLayers : MK.MAX_LAYERS);
     if (!norm.ok) { toast('Backup is not valid for this keyboard: ' + norm.error, 'error'); return; }
+    let auxCommands;
+    try {
+      auxCommands = auxiliaryRestoreCommands(rec);
+    } catch (err) {
+      toast('Backup is not valid: ' + err.message, 'error');
+      return;
+    }
     const target = {
       layerCount: norm.value.layerCount,
       layerNames: norm.value.layerNames,
@@ -1427,10 +1532,22 @@
       keymaps: MK.clone(model.keymaps), // base for layers above the backup's count
     };
     for (let l = 0; l < norm.value.layerCount; l++) target.keymaps[l] = norm.value.keymaps[l];
-    const okFlashed = await flashModel(target, 'Restoring backup…');
+    let backup;
+    busyPush('Creating backup…');
+    try {
+      backup = await createBackupOnDevice();
+      await addBackupRecord(backup);
+      renderBackups();
+    } catch (err) {
+      toast('Backup failed; nothing was restored: ' + err.message, 'error');
+      return;
+    } finally {
+      busyPop();
+    }
+    const okFlashed = await flashModel(target, 'Restoring backup…', backup);
     if (okFlashed) {
       for (let l = 0; l < norm.value.layerCount; l++) model.keymaps[l] = MK.clone(norm.value.keymaps[l]);
-      renderAll();
+      await restoreAuxiliary(rec, auxCommands);
     }
   }
 
@@ -1441,9 +1558,7 @@
     download('multikey-backups.json', JSON.stringify({ kind: 'backup-bundle', backups: recs }, null, 2));
   }
 
-  // ---------------------------------------------------------------------------
-  // Wiring
-  // ---------------------------------------------------------------------------
+  /* Wiring */
 
   function renderAll() {
     renderKeymapTab();
@@ -1452,6 +1567,7 @@
     renderPresets();
     renderBackups();
     refreshBle();
+    if (window.MKConfigUI) window.MKConfigUI.refresh(model);
   }
 
   function wire() {
@@ -1483,7 +1599,7 @@
       };
     }
 
-    // keymap tab
+    /* keymap tab */
     $('#btn-add-layer').onclick = () => {
       if (model.layerCount >= (model.info ? model.info.maxLayers : MK.MAX_LAYERS)) return;
       model.layerCount++;
@@ -1535,7 +1651,7 @@
       renderKeymapTab();
     };
 
-    // LED tab
+    /* LED tab */
     $('#led-enabled').onchange = () => ledCommand(`LED ENABLE ${$('#led-enabled').checked ? 'ON' : 'OFF'}`, { enabled: $('#led-enabled').checked });
     $('#led-brightness').oninput = () => { $('#led-brightness-val').textContent = $('#led-brightness').value; };
     $('#led-brightness').onchange = () =>
@@ -1566,7 +1682,7 @@
     };
     $('#btn-led-hello').onclick = () => ledCommand('HELLO', null);
 
-    // device tab
+    /* device tab */
     $('#btn-ble-refresh').onclick = refreshBle;
     $('#monitor-toggle').onchange = () => ($('#monitor-toggle').checked ? startMonitor() : (stopMonitor(), $('#monitor-toggle').checked = false));
     $('#btn-save-all').onclick = async () => {
@@ -1599,7 +1715,7 @@
       } catch (err) { toast('RESET failed: ' + err.message, 'error'); }
     };
 
-    // presets tab
+    /* presets tab */
     $('#btn-preset-layer').onclick = () => savePreset('layer');
     $('#btn-preset-keymap').onclick = () => savePreset('keymap');
     $('#btn-preset-import').onclick = () => $('#preset-file').click();
@@ -1609,7 +1725,7 @@
       $('#preset-file').value = '';
     };
 
-    // backups tab
+    /* backups tab */
     $('#btn-backups-export').onclick = exportAllBackups;
     $('#btn-backups-clear').onclick = async () => {
       if (!(await uiConfirm('Delete ALL backups? This cannot be undone.', 'Delete all', true))) return;
@@ -1625,7 +1741,7 @@
     renderDeviceTab();
     renderLedTab();
 
-    // Bridge for js/globals.js (firmware 3.0 panels).
+    /* Bridge for js/globals.js (firmware 3.0 panels). */
     window.MKUI = {
       client,
       toast,
@@ -1633,6 +1749,16 @@
       uiConfirm,
       layerCount: () => model.layerCount,
       layerName: (i) => model.layerNames[i],
+      state: () => model,
+      ensureConnected,
+      paintLed,
+      reload: async () => { await readAllFromDevice(); renderAll(); },
+      matrixToPicture: (index) => {
+        const rows = model.info ? model.info.rows : 7;
+        const cols = model.info ? model.info.cols : 5;
+        return (index % cols) * rows + Math.floor(index / cols);
+      },
+      pictureToMatrix: (picture) => firmwareIndex(picture, model.info ? model.info.rows : 7, model.info ? model.info.cols : 5),
     };
   }
 

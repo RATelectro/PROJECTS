@@ -7,30 +7,32 @@
 #include "../../KeyboardConfig.h"
 #include "../../Settings.h"
 
-// WS2812 output over SPI2 + GDMA with frame-locked temporal dithering.
-//
-// Pipeline:
-//   LedController (main loop) renders a frame at the processing rate (100 or
-//   50 fps) and publish()es it in 8-bit CRGB. publish() applies the global
-//   brightness and the TypicalLEDStrip colour correction in 8.8 fixed point.
-//
-//   The output task shows every processed frame as N subframes. Each
-//   channel's 8.8 value is rounded to `bits` fractional bits; a fraction
-//   q/2^bits lights the channel one level higher in q of every 2^bits
-//   subframes, in bit-reversed order (as evenly spread as possible) with a
-//   per-channel phase so neighbours do not blink in step. The lowest flicker
-//   component is therefore subframeRate / 2^bits.
-//
-//   Subframe clock:
-//     LED_CLOCK_GRID  400 Hz from the IoScheduler 1 ms slots (2/3 ms apart)
-//     LED_CLOCK_MAX   free-running back-to-back DMA, ~740 Hz, evenly spaced;
-//                     optional random reset-gap jitter decorrelates the
-//                     subframes from each LED's own ~2 kHz PWM clock, which
-//                     otherwise beats with them (slow per-LED shimmer).
-//
-//   Encoding: 4 SPI bits per WS2812 bit at 3.2 MHz (1000 = 0, 1100 = 1):
-//   T0H 312 ns, T0L 937 ns, T1H 625 ns, T1L 625 ns, 1.25 us per bit, all
-//   inside the WS2812B-2020 timing table. 35 LEDs = 420 bytes = 1.05 ms.
+/*
+ * WS2812 output over SPI2 + GDMA with frame-locked temporal dithering.
+ *
+ * Pipeline:
+ *   LedController (main loop) renders a frame at the processing rate (100 or
+ *   50 fps) and publish()es it in 8-bit CRGB. publish() applies the global
+ *   brightness and the TypicalLEDStrip colour correction in 8.8 fixed point.
+ *
+ *   The output task shows every processed frame as N subframes. Each
+ *   channel's 8.8 value is rounded to `bits` fractional bits; a fraction
+ *   q/2^bits lights the channel one level higher in q of every 2^bits
+ *   subframes, in bit-reversed order (as evenly spread as possible) with a
+ *   per-channel phase so neighbours do not blink in step. The lowest flicker
+ *   component is therefore subframeRate / 2^bits.
+ *
+ *   Subframe clock:
+ *     LED_CLOCK_GRID  400 Hz from the IoScheduler 1 ms slots (2/3 ms apart)
+ *     LED_CLOCK_MAX   free-running back-to-back DMA, ~740 Hz, evenly spaced;
+ *                     optional random reset-gap jitter decorrelates the
+ *                     subframes from each LED's own ~2 kHz PWM clock, which
+ *                     otherwise beats with them (slow per-LED shimmer).
+ *
+ *   Encoding: 4 SPI bits per WS2812 bit at 3.2 MHz (1000 = 0, 1100 = 1):
+ *   T0H 312 ns, T0L 937 ns, T1H 625 ns, T1L 625 ns, 1.25 us per bit, all
+ *   inside the WS2812B-2020 timing table. 35 LEDs = 420 bytes = 1.05 ms.
+ */
 class LedOutput {
 public:
     bool begin();
@@ -40,17 +42,19 @@ public:
     uint8_t rate() const { return _rate.load(); }
     bool dither() const { return _dither.load(); }
 
-    // Fractional bits and subframes per frame currently in use (diagnostics).
+    /* Fractional bits and subframes per frame currently in use (diagnostics). */
     uint8_t activeBits() const { return _activeBits; }
     uint8_t subframesPerFrame() const { return _activePerFrame; }
 
-    // True once per processed frame period: time to render the next frame.
+    /* True once per processed frame period: time to render the next frame. */
     bool takeFrameRequest() { return _request.exchange(false); }
 
-    // Hand over a frame in strip order. False if the previous frame has not
-    // been latched yet (never happens when rendering on takeFrameRequest()).
+    /*
+     * Hand over a frame in strip order. False if the previous frame has not
+     * been latched yet (never happens when rendering on takeFrameRequest()).
+     */
     bool publish(const CRGB *strip, uint8_t brightness);
-    // For blocking sequences (boot animation): waits until it is accepted.
+    /* For blocking sequences (boot animation): waits until it is accepted. */
     void publishBlocking(const CRGB *strip, uint8_t brightness, uint32_t timeoutMs = 60);
 
     uint32_t transfers() const { return _transfers; }
@@ -82,8 +86,10 @@ private:
     TaskHandle_t _task = nullptr;
     uint32_t _lut[256] = {}; // byte -> 32 SPI bits
 
-    // Double-buffered 8.8 targets. The loop writes [_readIndex ^ 1] only
-    // while !_pending; the task flips _readIndex only while _pending.
+    /*
+     * Double-buffered 8.8 targets. The loop writes [_readIndex ^ 1] only
+     * while !_pending; the task flips _readIndex only while _pending.
+     */
     uint16_t _target[2][CHANNELS] = {};
     volatile uint8_t _readIndex = 0;
     std::atomic<bool> _pending{false};
@@ -95,7 +101,7 @@ private:
     std::atomic<bool> _jitter{true};
     std::atomic<uint8_t> _ditherMin{0};
 
-    // Task-private state.
+    /* Task-private state. */
     uint8_t _base[CHANNELS] = {};  // integer level of the latched frame
     uint8_t _frac[CHANNELS] = {};  // fraction in 1/2^bits units
     uint8_t _phase[CHANNELS] = {}; // per-channel pattern offset

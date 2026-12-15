@@ -16,10 +16,12 @@ void MultiKey::begin() {
 
     _storeReady = _store.begin();
 
-    // Device-wide settings first: the BLE device name depends on them.
+    /* Device-wide settings first: the BLE device name depends on them. */
     if (_storeReady) {
         GlobalSettings stored;
         if (_store.loadGlobal(stored)) _globals = stored;
+        OledSettings oled;
+        if (_store.loadOled(oled)) _oled = oled;
     }
 
     bool loaded = _storeReady && _store.load(_data);
@@ -40,12 +42,15 @@ void MultiKey::begin() {
     for (uint8_t index = 0; index < Config::NUM_KEYS; ++index) {
         _latched[index] = hidAction();
     }
-    // Real-time I/O first: it owns the matrix and OLED pins and runs the 1 kHz
-    // scan / I2C slots and the 400 Hz LED subframe clock.
+    /*
+     * Real-time I/O first: it owns the matrix and OLED pins and runs the 1 kHz
+     * scan / I2C slots and the 400 Hz LED subframe clock.
+     */
     if (!IoSched.begin()) Serial.println("ERR IoScheduler init failed");
     _scanner.begin();
 
     Display.begin();
+    Display.setBrightness(_oled.brightness);
     _hid.begin(*this);
     _led.begin();
     if (_storeReady) {
@@ -96,8 +101,7 @@ void MultiKey::update() {
         }
     }
 
-    // The menu is only offered at boot (red-key combo) or via the CLI; there
-    // is no hold-a-key shortcut to reopen it after EXIT.
+    if (!_menu.active() && _oled.menuHoldEnabled) checkMenuHoldCombo(nowMs);
 
     const bool connected = _hid.isConnected();
     if (connected != _lastBleConnected) {
@@ -107,7 +111,7 @@ void MultiKey::update() {
         if (_bleCallback) _bleCallback(connected, _bleContext);
     }
 
-    // Menus/games own the keys and the display while active.
+    /* Menus/games own the keys and the display while active. */
     _menu.update(nowMs);
     Display.update(); // non-blocking: hands changed pages to the I2C slots
 
@@ -118,7 +122,7 @@ void MultiKey::update() {
     _link.update();
     _cli.update();
 
-    // OLED sleep on inactivity (menus and key presses wake it).
+    /* OLED sleep on inactivity (menus and key presses wake it). */
     if (_globals.oledSleepTimeoutMs != 0 && !_menu.active() &&
         static_cast<uint32_t>(nowMs - _lastKeyActivityMs) >= _globals.oledSleepTimeoutMs) {
         Display.sleep();
@@ -212,12 +216,43 @@ bool MultiKey::saveGlobals() {
     return ok;
 }
 
+bool MultiKey::setOledBrightness(uint8_t brightness) {
+    _oled.brightness = brightness;
+    Display.setBrightness(brightness);
+    return _storeReady && _store.saveOled(_oled);
+}
+
+bool MultiKey::setMenuHoldEnabled(bool enabled) {
+    _oled.menuHoldEnabled = enabled ? 1 : 0;
+    _menuHoldSinceMs = 0;
+    return _storeReady && _store.saveOled(_oled);
+}
+
+void MultiKey::checkMenuHoldCombo(uint32_t nowMs) {
+    const uint8_t *keys = Config::MENU_CORNER_KEYS;
+    const bool allDown = _physicalPressed[keys[0]] && _physicalPressed[keys[1]] &&
+                         _physicalPressed[keys[2]] && _physicalPressed[keys[3]];
+    if (!allDown) {
+        _menuHoldLatched = false;
+        _menuHoldSinceMs = 0;
+        return;
+    }
+    if (_menuHoldLatched) return;
+    if (_menuHoldSinceMs == 0) {
+        _menuHoldSinceMs = nowMs;
+        return;
+    }
+    if (static_cast<uint32_t>(nowMs - _menuHoldSinceMs) < Config::MENU_HOLD_OPEN_MS) return;
+    _menuHoldLatched = true;
+    _menuHoldSinceMs = 0;
+    /* Release the chord on the host before the menu pauses HID reports. */
+    _hid.releaseAll();
+    _menu.open(true);
+}
+
 void MultiKey::applyGlobalSettings() {
     _hid.setRollover(static_cast<RolloverMode>(_globals.rollover));
     _link.applySettings();
-    
-    // Apply OLED brightness setting
-    Display.setBrightness(_globals.oledBrightness);
 }
 
 void MultiKey::applyReceivedConfig(const GlobalSettings &globals,
@@ -452,7 +487,7 @@ void MultiKey::handlePress(uint8_t index, uint32_t nowMs) {
     }
     if (_latched[index].type == ACTION_LAYER) applyLayerPress(index, _latched[index]);
     emitKeyEvent(KEY_EVENT_PRESS, index, nowMs);
-    // Slaves forward resolved HID events to the master keyboard.
+    /* Slaves forward resolved HID events to the master keyboard. */
     if (_globals.multikeyEnabled && _globals.multikeyId > 0 &&
         _latched[index].type == ACTION_HID) {
         _link.onKeyEvent(_latched[index].usage, _latched[index].modifiers, true);

@@ -146,7 +146,7 @@ LED settings (enabled, brightness, base effect, color, keypress/sleep animations
 5. For verification, send `RECALL ALL` followed by `GET KEYMAP ALL`.
 6. Enable `EVENTS ON` only when live key/layer/BLE monitoring is wanted.
 
-## Protocol version 2 (firmware 3.0) additions
+## Protocol version 2 (firmware 3.x)
 
 `INFO` reports `protocol=2`. All version-1 commands keep working; `LED STATUS`
 gains fields (extra key=value pairs — parsers must ignore unknown pairs).
@@ -155,10 +155,11 @@ gains fields (extra key=value pairs — parsers must ignore unknown pairs).
 
 | Command | Response / purpose |
 |---|---|
+| `LED CUSTOM <hex>` | Atomically replace all 35 custom per-key colours (6 hex digits per key, matrix order); selects CUSTOM effect. |
 | `LED SPEED <EFFECT|KEYPRESS|SLEEP> <1..255>` | animation speed (128 = 1x) |
 | `LED MIX <0..9>` | stacking algorithm: 0 ADD NORM, 1 ADD CLIP, 2 MAX, 3 SCREEN, 4 HUE, 5 HUE BLEND (hues blend into new colours), 6 HUE RAND (random hue per mixed LED), 7 INTERFERE (hues add as waves: alike reinforce, opposites cancel), 8 SHIMMER (hue blend that shimmers over time), 9 DIFFERENCE (abs difference per channel) |
 | `LED KPCOLOR <BASE|FIXED [r g b]|RANDOM|CYCLE [step]>` | colour of pulse/ripple effects: the global colour, a fixed colour, random per press, or a hue that advances by `step` (default 47) per press. Stored in NVS; `LED STATUS` ends with `kp_color= kp_rgb= kp_step=` |
-| `LED RATE <100|50>` | animation processing rate (fps); the strip refresh stays 400 Hz. Stored in NVS |
+| `LED RATE <100|50>` | animation processing rate (fps), independent of strip refresh. Stored in NVS |
 | `LED DITHER <0|1>` | temporal dithering on/off. Stored in NVS |
 | `LED DITHERBITS <0..4>` | fractional bits; 0 = auto (as many as keep the slowest dither component at >= 150 Hz). Limited by subframes per frame |
 | `LED DITHERMIN <0..8>` | levels below this are rounded instead of dithered (stops 0<->1 flicker on the darkest levels) |
@@ -174,27 +175,34 @@ gains fields (extra key=value pairs — parsers must ignore unknown pairs).
 ### Device globals
 
 `GET GLOBAL` returns one line of key=value pairs: `rollover usb bt bt_power
-mk mk_id mk_layout save_slave show_all lang oled_sleep nav=up,left,right,down,enter
-boot boot_ms nav_bright`.
+mk mk_id mk_layout save_slave show_all lang oled_sleep nav=up,right,left,down,enter
+boot boot_ms nav_bright oled_bright menu_hold`. OLED brightness and the
+corner-key hold shortcut are stored in their own CRC-checked NVS blob and are
+not part of preset or multikey configuration blobs.
 
 `SET GLOBAL <field> <value>` fields: `ROLLOVER (0|1|6KRO|NKRO)`, `USB (HID|CFG)`,
 `BT (HID|COM)`, `BTPOWER (0..7)`, `MK (ON|OFF)`, `MKID (0..5)`, `MKLAYOUT (0..255)`,
 `SAVECHANGES (ON|OFF)`, `SHOWALL (ON|OFF)`, `LANG (EN|RU)`, `OLEDSLEEP (seconds)`,
 `BOOTMENU (ON|OFF)`, `BOOTTIME (ms, min 1000)`, `NAVBRIGHT (0..255)`,
-`NAVKEYS <up> <left> <right> <down> <enter>`.
+`OLEDBRIGHT (0..255)`, `MENUHOLD (ON|OFF)`,
+`NAVKEYS <up> <right> <left> <down> <enter>`.
+`OLEDBRIGHT` updates the SSD1306 contrast immediately and saves it to NVS.
+`MENUHOLD` enables opening the menu in keyboard mode by holding all four
+corner keys for 0.8 s, and saves immediately to NVS.
 
 ### Palettes (stored in the keymap)
 
 | Command | Response / purpose |
 |---|---|
 | `GET PALETTE <0..15>` | `OK PALETTE index=N stops=C` then `STOP i r g b` lines, ends `END PALETTE` |
-| `SET PALETTE <idx> <stop> <r> <g> <b>` | edit a palette stop (up to 8) |
+| `SET PALETTE <idx> <stop> <r> <g> <b>` | edit an existing palette stop (up to 8) |
+| `SET PALETTE <idx> STOPS <hex\|->` | atomically replace the palette with 0 or 2-8 colours, 6 hex digits each; `-` makes it empty |
 
 ### Presets and multikey
 
 | Command | Response / purpose |
 |---|---|
-| `PRESET SAVE <1..6>` / `PRESET LOAD <n>` | save/load full global config snapshot |
+| `PRESET SAVE <1..6>` / `PRESET LOAD <n>` | save/load global device + global LED settings (including custom colours); excludes keymaps, per-layer LED, gradient palettes, OLED brightness, output timing, keypress colours, swatches, and picker effects |
 | `PRESET LIST` | slot occupancy |
 | `MULTIKEY STATUS` | role, slave count, options |
 | `MULTIKEY PUSH` | push global config to connected slaves |
@@ -207,15 +215,15 @@ boot boot_ms nav_bright`.
 | `MENU OPEN` / `MENU CLOSE` | drive the on-device menu over CDC |
 | `GAME LIST` / `GAME START <n>` / `GAME STOP` | games never send HID and are not stored |
 
-`LED STATUS` also reports `rate= dither= dither_bits= dither_min= clock=GRID|MAX jitter= bits_now= subframes=` at the end of the line (`bits_now`/`subframes` = fractional bits and subframes per frame in use).
+`LED STATUS` also reports `rate= dither= dither_bits= dither_min= clock=GRID|MAX jitter= bits_now= subframes=` (`bits_now`/`subframes` = fractional bits and subframes per frame in use) and `custom=RRGGBB...` with 35 custom key colours in matrix order.
 
 ### Colour picker palettes and picker LED effects
 
 | Command | Response / purpose |
 |---|---|
 | `GET SWATCH <0..7>` | `OK SWATCH index=N count=C name=NAME colors=RRGGBB...` (C colours, colour i lights picture key i+1) |
-| `SET SWATCH <idx> NAME <name>` | up to 9 chars, A-Z 0-9 _ - |
-| `SET SWATCH <idx> COLORS <hex>` | 6 hex digits per colour, up to 35 colours; the count is the string length / 6. Saved to NVS |
+| `SET SWATCH <idx> NAME <name>` | up to 9 chars, A-Z 0-9 _ -; `-` clears the name |
+| `SET SWATCH <idx> COLORS <hex\|->` | 6 hex digits per colour, up to 35 colours; `-` makes it empty. The count is the string length / 6. Saved to NVS |
 | `SWATCH RESET` | factory fixed palettes |
 | `GET UI` | `OK UI sel_min= sel_max= sel_ms= nav_bright= nav_hue= nav_ms= nav_every=` |
 | `SET UI <SEL_MIN|SEL_MAX|SEL_MS|NAV_BRIGHT|NAV_HUE|NAV_MS|NAV_EVERY> <value>` | selected-key brightness sweep (range, period) and nav-key pulse (brightness, hue shift, length, interval). Saved to NVS |

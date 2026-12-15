@@ -1,20 +1,20 @@
-// ============================================================================
-// REACTION
-//
-// Reflex trainer. The whole matrix glows red: WAIT. After a random delay
-// (1..3.5 s) it flips to green and the clock starts; hit any key as fast as
-// you can. Pressing too early is a fault. The reaction time in milliseconds
-// and your session best are shown on the display.
-//
-// Controls:  ENTER - start a round
-//            any key (while green) - stop the clock
-//            any key (while red)   - false start, try again
-// LEDs:      all keys red while waiting, all green when it's time, cyan
-//            flash showing the result.
-// Display:   title, state prompt, last time, best time.
-//
-// Estimated flash cost: ~1.5 KB program space (with FastLED already linked).
-// ============================================================================
+/*
+ * REACTION
+ *
+ * Reflex trainer. The whole matrix glows red: WAIT. After a random delay
+ * (1..3.5 s) it flips to green and the clock starts; hit any key as fast as
+ * you can. Pressing too early is a fault. The reaction time in milliseconds
+ * and your session best are shown on the display.
+ *
+ * Controls:  ENTER - start a round
+ *            any key (while green) - stop the clock
+ *            any key (while red)   - false start, try again
+ * LEDs:      all keys red while waiting, all green when it's time, cyan
+ *            flash showing the result.
+ * Display:   title, state prompt, last time, best time.
+ *
+ * Estimated flash cost: ~1.5 KB program space (with FastLED already linked).
+ */
 
 #include "Games.h"
 #include "../../Keyboard.h"
@@ -120,8 +120,8 @@ private:
 
 ReactionGame reactionGame;
 
-} // namespace
+} /* namespace */
 
 Game *reactionGameInstance() { return &reactionGame; }
 
-#endif // GAME_REACTION
+#endif /* GAME_REACTION */

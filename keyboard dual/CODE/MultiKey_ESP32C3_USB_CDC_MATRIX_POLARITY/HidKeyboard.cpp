@@ -10,8 +10,11 @@
 
 namespace {
 
-// Report 1 (id 1): classic 8-byte boot report.
-// Report 2 (id 2): NKRO - 8 modifier bits, 8 reserved bits, 128-bit key bitmap.
+/*
+ * Report 1 (id 1): classic 8-byte boot report.
+ * Report 2 (id 2): NKRO - 8 modifier bits, 8 reserved bits,
+ * 128-bit key bitmap.
+ */
 const uint8_t KEYBOARD_REPORT_MAP[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01,
     0x85, 0x01,
@@ -47,7 +50,10 @@ public:
         const uint8_t *bytes = reinterpret_cast<const uint8_t *>(value.c_str());
         const size_t length = value.length();
 
-        // Backward-compatible packet: [index][usage][modifiers], layer 0.
+        /*
+         * Backward-compatible packet:
+         * [index][usage][modifiers], layer 0.
+         */
         if (length == 3) {
             if (bytes[0] == 0xFF) {
                 _keyboard.resetKeymaps();
@@ -60,7 +66,10 @@ public:
             return;
         }
 
-        // Extended packet: [layer][index][type][usage][mods][target][mode].
+        /*
+         * Extended packet:
+         * [layer][index][type][usage][mods][target][mode].
+         */
         if (length == 7 && bytes[0] < Config::MAX_LAYERS && bytes[1] < Config::NUM_KEYS) {
             KeyAction action = {bytes[2], bytes[3], bytes[4], bytes[5], bytes[6]};
             if (_keyboard.setKeyAction(bytes[0], bytes[1], action)) {
@@ -73,7 +82,7 @@ private:
     MultiKey &_keyboard;
 };
 
-} // namespace
+} /* namespace */
 
 void HidKeyboard::onHostConnect() {
     _connected = true;
@@ -91,7 +100,7 @@ void HidKeyboard::onHostDisconnect() {
 void HidKeyboard::begin(MultiKey &owner) {
     _owner = &owner;
 
-    // Slaves advertise as MK-S<id> so the master can find them.
+    /* Slaves advertise as MK-S<id> so the master can find them. */
     char name[32];
     const GlobalSettings &globals = owner.globals();
     if (globals.multikeyEnabled && globals.multikeyId > 0) {
@@ -141,8 +150,11 @@ void HidKeyboard::begin(MultiKey &owner) {
 void HidKeyboard::updateDumpCharacteristic() {
     if (_keymapDump == nullptr || _owner == nullptr) return;
 
-    // Legacy 70-byte dump: two bytes per key for the active layer. Layer
-    // actions dump as 00/00; use USB CDC for complete multi-layer data.
+    /*
+     * Legacy 70-byte dump: two bytes per key for the active layer.
+     * Layer actions dump as 00/00; use USB CDC for complete
+     * multi-layer data.
+     */
     uint8_t dump[Config::NUM_KEYS * 2] = {};
     const uint8_t layer = _owner->activeLayer();
     for (uint8_t index = 0; index < Config::NUM_KEYS; ++index) {
@@ -176,12 +188,12 @@ void HidKeyboard::buildReport(uint8_t *report, const bool pressed[],
         } else if (count < 6) {
             report[2 + count++] = usage;
         } else {
-            // Standard 6KRO rollover error instead of silently dropping keys.
+            /* 6KRO rollover error instead of silently dropping keys. */
             for (uint8_t slot = 0; slot < 6; ++slot) report[2 + slot] = 0x01;
         }
     }
 
-    // Merge slave keyboards (multikey master).
+    /* Merge slave keyboards (multikey master). */
     if (_owner != nullptr) {
         const LinkBle &link = _owner->link();
         for (uint8_t s = 0; s < Config::MULTIKEY_MAX_SLAVES; ++s) {

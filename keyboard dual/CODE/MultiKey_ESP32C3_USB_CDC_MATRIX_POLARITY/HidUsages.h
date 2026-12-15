@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 
-// USB HID Keyboard/Keypad page usage IDs, not Arduino Keyboard.h constants.
+/* USB HID Keyboard/Keypad page usage IDs, not Arduino Keyboard.h constants. */
 enum : uint8_t {
     KEY_NONE = 0x00,
     KEY_A = 0x04, KEY_B = 0x05, KEY_C = 0x06, KEY_D = 0x07,

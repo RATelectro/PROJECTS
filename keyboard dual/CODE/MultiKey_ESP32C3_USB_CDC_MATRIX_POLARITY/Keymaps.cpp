@@ -5,7 +5,7 @@
 #define K(k) hidAction((uint8_t)(k), MOD_NONE)
 #define KM(k, m) hidAction((uint8_t)(k), (uint8_t)(m))
 
-// Original physical layout, flattened as index = row * COLS + col.
+/* Original physical layout, flattened as index = row * COLS + col. */
 const KeyAction DEFAULT_BASE_KEYMAP[Config::NUM_KEYS] = {
   K(KEY_DELETE), K(KEY_0), K(KEY_LEFT_ALT), K(KEY_T), K(KEY_RIGHT_ARROW),
   K(KEY_SPACE), K(KEY_8), K(KEY_M), K(KEY_UP_ARROW), K(KEY_DOWN_ARROW),

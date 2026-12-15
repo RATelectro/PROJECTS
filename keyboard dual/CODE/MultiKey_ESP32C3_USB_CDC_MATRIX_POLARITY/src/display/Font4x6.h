@@ -2,8 +2,10 @@
 
 #include <Arduino.h>
 
-// 4x6 pixel font (ASCII 32..126), one byte per row, bit 3 = leftmost pixel.
-// Kept in PROGMEM; 95 glyphs x 6 rows.
+/*
+ * 4x6 pixel font (ASCII 32..126), one byte per row, bit 3 = leftmost pixel.
+ * Kept in PROGMEM; 95 glyphs x 6 rows.
+ */
 
 static const uint8_t FONT4X6[95][6] PROGMEM = {
     { 0x0, 0x0, 0x0, 0x0, 0x0, 0x0 }, // 32 ' '

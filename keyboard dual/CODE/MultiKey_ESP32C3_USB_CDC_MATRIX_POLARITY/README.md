@@ -71,6 +71,14 @@ are capped at 50 fps and only changed pages are sent (full refresh every
 Menu controls are the same everywhere: LEFT = back, RIGHT = open a
 submenu, ENTER = edit / run / save, UP/DOWN = move or change a value (hold
 to go faster; RIGHT while editing a value = step size or gamma ranges). The
+SCREEN menu includes OLED brightness (SSD1306 contrast 0..255, default 207),
+saved independently in NVS and retained through display reinitialization.
+Adjusting it previews the contrast live as UP/DOWN moves (without writing
+flash on every step); ENTER saves the level and LEFT restores the previous one.
+The SCREEN menu's CORNER HOLD OPEN toggle (stored in the same NVS blob)
+allows reopening the menu in keyboard mode — even after EXIT — by holding
+all four corner keys for 0.8 s; the held chord is released on the host HID
+side before the menu takes over. The
 yellow band at the bottom of the panel always shows the hints for the
 current screen (one second in four it shows the long-press tip instead);
 results of actions flash there briefly, and removing a layer or loading /
@@ -91,7 +99,7 @@ open the main menu, otherwise the window expires). The main menu has an EXIT
 item; after EXIT it reopens only on reboot (or via the CLI `MENU OPEN`).
 Menus use the
 nav keys — in schematic picture numbering (cols 1..7 × rows 1..5, keys 1..35
-left-to-right top-to-bottom): default 11 up / 17 left / 19 right / 25 down /
+left-to-right top-to-bottom): default 11 up / 17 right / 19 left / 25 down /
 18 enter — lit red
 at `menuNavBrightness` (direct 0..255, default 128); enter is a different
 colour. Internally these are matrix indices 16/12/22/18/17.
@@ -122,7 +130,8 @@ is the minimum brightness of every key: dark keys show the backlight colour
 at that level, dimmer keys are raised to it (blending from their own colour
 toward the backlight colour as they get darker); it is off in LED sleep.
 Per-layer LED settings (brightness, effect override, colour) are stored
-inside the keymap and move with presets/dumps.
+inside the keymap and included in full configurator backups. Firmware global
+preset slots do not include them.
 
 ## Multikey groups
 

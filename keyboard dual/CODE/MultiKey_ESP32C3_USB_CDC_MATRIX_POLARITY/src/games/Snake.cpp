@@ -1,18 +1,18 @@
-// ============================================================================
-// SNAKE
-//
-// The classic: steer a growing snake across the 7x5 key matrix and eat the
-// blinking food. Each meal makes the snake longer and the game faster.
-// Hitting a wall or the snake's own body ends the run.
-//
-// Controls:  UP / DOWN / LEFT / RIGHT  - steer
-//            ENTER - restart after game over
-//            LEFT  - (when a menu exit is requested) back to the games menu
-// LEDs:      the snake is a green gradient (bright head), food blinks red.
-// Display:   title, live score, game-over banner.
-//
-// Estimated flash cost: ~2.5 KB program space (with FastLED already linked).
-// ============================================================================
+/*
+ * SNAKE
+ *
+ * The classic: steer a growing snake across the 7x5 key matrix and eat the
+ * blinking food. Each meal makes the snake longer and the game faster.
+ * Hitting a wall or the snake's own body ends the run.
+ *
+ * Controls:  UP / DOWN / LEFT / RIGHT  - steer
+ *            ENTER - restart after game over
+ *            LEFT  - (when a menu exit is requested) back to the games menu
+ * LEDs:      the snake is a green gradient (bright head), food blinks red.
+ * Display:   title, live score, game-over banner.
+ *
+ * Estimated flash cost: ~2.5 KB program space (with FastLED already linked).
+ */
 
 #include "Games.h"
 #include "../../Keyboard.h"
@@ -88,7 +88,7 @@ public:
         }
         _body[0] = next;
 
-        // LED overlay: body as a green gradient, head bright, food blinking.
+        /* LED overlay: body as a green gradient, head bright, food blinking. */
         for (uint8_t i = 0; i < _length; ++i) {
             const uint8_t v = i == 0 ? 255 : 200 - i * 12;
             _kbd->led().setOverlayColor(_body[i], CRGB(0, v, 40));
@@ -144,8 +144,8 @@ private:
 
 SnakeGame snakeGame;
 
-} // namespace
+} /* namespace */
 
 Game *snakeGameInstance() { return &snakeGame; }
 
-#endif // GAME_SNAKE
+#endif /* GAME_SNAKE */

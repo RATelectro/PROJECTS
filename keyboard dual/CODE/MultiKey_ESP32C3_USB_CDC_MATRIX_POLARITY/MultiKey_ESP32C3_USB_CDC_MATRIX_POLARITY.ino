@@ -14,9 +14,11 @@
 #include <Arduino.h>
 
 #if defined(ARDUINO_USB_MODE) && (ARDUINO_USB_MODE == 1)
-// Hardware CDC and JTAG: USB is the config/flashing port. USB HID output
-// requires "USB Mode: OTG" (ARDUINO_USB_MODE=0); the USB mode setting is
-// still stored and reported to the configurator.
+/*
+ * Hardware CDC and JTAG: USB is the config/flashing port. USB HID output
+ * requires "USB Mode: OTG" (ARDUINO_USB_MODE=0); the USB mode setting is
+ * still stored and reported to the configurator.
+ */
 #endif
 #if !defined(ARDUINO_USB_CDC_ON_BOOT) || (ARDUINO_USB_CDC_ON_BOOT != 1)
 #error "Enable USB CDC On Boot; UART0 pins are used by the matrix."

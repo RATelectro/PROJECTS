@@ -1,10 +1,12 @@
 #include "MatrixScanner.h"
 #include "src/hw/IoScheduler.h"
 
-// Pins and scan timing live in IoScheduler: the matrix is sampled every
-// SCAN_PERIOD_US by the slot timer ISR. This class only debounces the queued
-// samples, using each sample's own timestamp, so loop jitter does not change
-// the debounce time.
+/*
+ * Pins and scan timing live in IoScheduler: the matrix is sampled every
+ * SCAN_PERIOD_US by the slot timer ISR. This class only debounces the queued
+ * samples, using each sample's own timestamp, so loop jitter does not change
+ * the debounce time.
+ */
 
 void MatrixScanner::begin() {
   memset(_raw, 0, sizeof(_raw));
@@ -31,8 +33,10 @@ void MatrixScanner::update(uint32_t nowMs) {
         _changedMask |= (1ULL << index);
       }
     }
-    // Report at most one debounced transition per key per update(): the
-    // rest of the backlog (if the loop stalled) is consumed next time.
+    /*
+     * Report at most one debounced transition per key per update(): the
+     * rest of the backlog (if the loop stalled) is consumed next time.
+     */
     if (_changedMask != 0) break;
   }
 }

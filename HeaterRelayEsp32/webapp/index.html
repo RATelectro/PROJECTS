@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HeaterCtl Configurator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <h1>HeaterCtl</h1>
+  <span id="conn" class="badge off">disconnected</span>
+  <button id="btnConnect">Connect</button>
+</header>
+
+<div id="webbleWarn" class="warn" hidden>
+  Web Bluetooth is not available in this browser/context.
+  Use Chrome or Edge and serve this page over <code>http://localhost</code> or HTTPS
+  (see README.md).
+</div>
+
+<main>
+  <div class="col-main">
+    <!-- live readings -->
+    <section class="cards needs-conn">
+      <div class="card">
+        <div class="label">Temperature</div>
+        <div class="value"><span id="vTemp">--</span>&nbsp;°C</div>
+        <div class="sub">
+          <span id="swatch" class="swatch"></span> LED strip color
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Humidity</div>
+        <div class="value"><span id="vHum">--</span>&nbsp;%</div>
+        <div class="sub">DHT11</div>
+      </div>
+      <div class="card">
+        <div class="label">Heater</div>
+        <div class="value" id="vRelay">--</div>
+        <div class="sub" id="vMode">--</div>
+      </div>
+      <div class="card">
+        <div class="label">PID output</div>
+        <div class="value"><span id="vOut">--</span></div>
+        <div class="sub">0..255 duty</div>
+      </div>
+    </section>
+    <div id="lastSeen" class="sub needs-conn">no telemetry yet</div>
+
+    <!-- relay / mode control -->
+    <section class="panel needs-conn">
+      <h2>Control</h2>
+      <div class="btnrow">
+        <button data-cmd="RELAY:ON">Heater ON (manual)</button>
+        <button data-cmd="RELAY:OFF">Heater OFF (manual)</button>
+        <button data-cmd="RELAY:AUTO">Back to AUTO</button>
+        <button id="btnPid">PID: --</button>
+      </div>
+    </section>
+
+    <!-- thresholds -->
+    <section class="panel needs-conn">
+      <h2>Thresholds</h2>
+      <div class="grid">
+        <label>Temp low, °C
+          <input id="fTlow"  type="number" step="0.1" min="-20" max="45">
+        </label>
+        <label>Temp high, °C
+          <input id="fThigh" type="number" step="0.1" min="-20" max="45">
+        </label>
+        <label>Humidity low, %
+          <input id="fHlow"  type="number" step="1" min="0" max="100">
+        </label>
+        <label>Humidity high, %
+          <input id="fHhigh" type="number" step="1" min="0" max="100">
+        </label>
+      </div>
+      <button id="btnApplyTh">Apply thresholds</button>
+    </section>
+
+    <!-- PID coefficients -->
+    <section class="panel needs-conn">
+      <h2>PID coefficients</h2>
+      <div class="grid">
+        <label>Kp <input id="fKp" type="number" step="0.1"  min="0" placeholder="50"></label>
+        <label>Ki <input id="fKi" type="number" step="0.01" min="0" placeholder="0.3"></label>
+        <label>Kd <input id="fKd" type="number" step="0.1"  min="0" placeholder="15"></label>
+      </div>
+      <div class="equiv">
+        <span>Xp <b id="vXp">--</b></span>
+        <span>Ti <b id="vTi">--</b></span>
+        <span>Td <b id="vTd">--</b></span>
+      </div>
+      <div class="hint">
+        Same tuning in the Xp/Ti/Td form: Xp = proportional band (input swing
+        for 0→100 % output) = 255/Kp; Ti = integral time = Kp/Ki; Td = derivative
+        time = Kd/Kp.
+      </div>
+      <button id="btnApplyPid">Apply PID</button>
+      <div class="hint">Not broadcast in telemetry — fields show what you last sent.</div>
+    </section>
+
+    <!-- NVS -->
+    <section class="panel needs-conn">
+      <h2>Flash storage</h2>
+      <button id="btnSave">SAVE settings to NVS</button>
+      <div class="hint">Mutating commands already auto-save on the device; SAVE forces a write.</div>
+    </section>
+  </div>
+
+  <div class="col-side">
+    <!-- climate history graph -->
+    <section class="panel needs-conn">
+      <h2>Climate history (device log)</h2>
+      <div class="btnrow">
+        <button id="btnLoadLog">Reload log</button>
+        <span id="logProgress" class="hint"></span>
+      </div>
+      <div class="rangebar" data-target="climate">
+        <button data-r="1h">1h</button>
+        <button data-r="3h">3h</button>
+        <button data-r="12h">12h</button>
+        <button data-r="1d" class="active">1 day</button>
+        <button data-r="3d">3 days</button>
+        <button data-r="7d">7 days</button>
+      </div>
+      <canvas id="climateChart" class="chart"></canvas>
+      <div class="legend">
+        <span><i style="background:#ff7043"></i>Temperature, °C (left)</span>
+        <span><i style="background:#4fc3f7"></i>Humidity, % (right)</span>
+      </div>
+      <div class="hint">
+        Live telemetry is recorded in the browser (2 s cadence, kept 24 h) and
+        shown by default, merged with the 5-minute device log. If the log
+        download times out, the live recording is used on its own.
+      </div>
+    </section>
+
+    <!-- PID internals graph -->
+    <section class="panel needs-conn">
+      <h2>PID internals</h2>
+      <div class="pidstats">
+        <div class="stat"><div class="label">P</div><div class="pval" id="vP">--</div></div>
+        <div class="stat"><div class="label">I</div><div class="pval" id="vI">--</div></div>
+        <div class="stat"><div class="label">D</div><div class="pval" id="vD">--</div></div>
+        <div class="stat"><div class="label">Output</div><div class="pval" id="vPidOut">--</div></div>
+      </div>
+      <div class="rangebar" data-target="pid">
+        <button data-r="1h">1h</button>
+        <button data-r="3h" class="active">3h</button>
+        <button data-r="12h">12h</button>
+        <button data-r="1d">1 day</button>
+        <button data-r="3d">3 days</button>
+        <button data-r="7d">7 days</button>
+      </div>
+      <canvas id="pidChart" class="chart"></canvas>
+      <div class="legend">
+        <span><i style="background:#3b9eff"></i>P</span>
+        <span><i style="background:#35c26e"></i>I</span>
+        <span><i style="background:#e0b455"></i>D</span>
+        <span><i style="background:#c8d0dc"></i>Output 0..255 (right)</span>
+      </div>
+      <div class="hint">
+        P / I / D stream live while connected (2 s cadence, kept 24 h in the
+        browser). The output trace also includes the 5-minute device log, so it
+        covers the full 7 days.
+      </div>
+    </section>
+
+    <!-- log -->
+    <section class="panel">
+      <h2>Log</h2>
+      <div id="log"></div>
+    </section>
+  </div>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -6,3 +6,4 @@
 *.zip
 *~$*
 **/_supply_chain_
+.aider*

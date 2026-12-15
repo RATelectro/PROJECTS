@@ -123,7 +123,7 @@ bool parseKeypress(const char *text, KeypressAnimation &animation) {
       return true;
     }
   }
-  // Numeric form: LED KEYPRESS 7
+  /* Numeric form: LED KEYPRESS 7 */
   char *end = nullptr;
   const long value = strtol(text, &end, 10);
   if (end != text && *end == '\0' && value >= 0 && value <= KEYPRESS_LAST) {
@@ -153,7 +153,7 @@ void printHelp() {
   Serial.println("GET LAYERS | GET LAYER | SET LAYER <layer>");
   Serial.println("SET LAYER_COUNT <1..8> | SET LAYER_NAME <layer> <name>");
   Serial.println("GET HOLD | SET HOLD <ms> | GET DIRTY | GET STATE");
-  Serial.println("LED STATUS|ENABLE|BRIGHTNESS|COLOR|EFFECT|KEYPRESS|SLEEP|SLEEP_TIMEOUT|BLE|SET|CLEAR|HELLO");
+  Serial.println("LED STATUS|ENABLE|BRIGHTNESS|COLOR|EFFECT|KEYPRESS|SLEEP|SLEEP_TIMEOUT|BLE|CUSTOM|SET|CLEAR|HELLO");
   Serial.println("LED SPEED <EFFECT|KEYPRESS|SLEEP> <1..255> | LED MIX <0..9>");
   Serial.println("LED RATE <100|50> | LED DITHER <0|1> | LED DITHERBITS <0=auto|1..4> | LED DITHERMIN <0..8>");
   Serial.println("LED CLOCK <GRID|MAX> | LED JITTER <0|1>");
@@ -161,7 +161,7 @@ void printHelp() {
   Serial.println("LED BACKLIGHT <0..255> [r g b] | LED LAYERFLASH <ON|OFF> [r g b] [r g b] [fadeMs]");
   Serial.println("LED LAYER <layer> [BRIGHT|EFFECT|COLOR] ... | GET LEDLAYER <layer>");
   Serial.println("GET GLOBAL | SET GLOBAL <field> <value>");
-  Serial.println("GET PALETTE <0..15> | SET PALETTE <idx> <stop> <r> <g> <b>");
+  Serial.println("GET PALETTE <0..15> | SET PALETTE <idx> <stop> <r> <g> <b> | SET PALETTE <idx> STOPS <hex|->");
   Serial.println("GET SWATCH <0..7> | SET SWATCH <idx> NAME <name> | SET SWATCH <idx> COLORS <hex*count> | SWATCH RESET");
   Serial.println("GET UI | SET UI <SEL_MIN|SEL_MAX|SEL_MS|NAV_BRIGHT|NAV_HUE|NAV_MS|NAV_EVERY> <value>");
   Serial.println("PRESET SAVE <1..6> | PRESET LOAD <n> | PRESET LIST");
@@ -172,7 +172,7 @@ void printHelp() {
   Serial.println("END HELP");
 }
 
-}  // namespace
+} /* namespace */
 
 void SerialCli::begin() {
   Serial.printf("OK READY version=%s protocol=%u\n",
@@ -320,14 +320,15 @@ void SerialCli::processLine(const char *line) {
     }
     if (strcasecmp(what, "GLOBAL") == 0) {
       const GlobalSettings &g = _keyboard.globals();
-      Serial.printf("OK GLOBAL rollover=%u usb=%u bt=%u bt_power=%u mk=%u mk_id=%u mk_layout=%u save_slave=%u show_all=%u lang=%u oled_sleep=%lu nav=%u,%u,%u,%u,%u boot=%u boot_ms=%u nav_bright=%u\n",
+      Serial.printf("OK GLOBAL rollover=%u usb=%u bt=%u bt_power=%u mk=%u mk_id=%u mk_layout=%u save_slave=%u show_all=%u lang=%u oled_sleep=%lu nav=%u,%u,%u,%u,%u boot=%u boot_ms=%u nav_bright=%u oled_bright=%u menu_hold=%u\n",
                     g.rollover, g.usbMode, g.btMode, g.btTxPower, g.multikeyEnabled,
                     g.multikeyId, g.multikeyLayoutMode, g.saveSlaveChanges,
                     g.showAllKeyboards, g.hidLang,
                     static_cast<unsigned long>(g.oledSleepTimeoutMs),
                     g.oledNavKeys[0], g.oledNavKeys[1], g.oledNavKeys[2],
                     g.oledNavKeys[3], g.oledNavKeys[4],
-                    g.bootMenuEnabled, g.bootMenuTimeMs, g.menuNavBrightness);
+                    g.bootMenuEnabled, g.bootMenuTimeMs, g.menuNavBrightness,
+                    _keyboard.oledBrightness(), _keyboard.menuHoldEnabled());
       return;
     }
     if (strcasecmp(what, "SWATCH") == 0) {
@@ -470,6 +471,32 @@ void SerialCli::processLine(const char *line) {
         Serial.println("ERR SET GLOBAL missing_argument");
         return;
       }
+      if (strcasecmp(field, "OLEDBRIGHT") == 0) {
+        uint32_t brightness;
+        if (!rangedNumber(value, 0, 255, brightness)) {
+          Serial.println("ERR SET GLOBAL invalid_brightness");
+          return;
+        }
+        if (!_keyboard.setOledBrightness(static_cast<uint8_t>(brightness))) {
+          Serial.println("ERR SET GLOBAL save_failed");
+          return;
+        }
+        Serial.println("OK SET GLOBAL");
+        return;
+      }
+      if (strcasecmp(field, "MENUHOLD") == 0) {
+        bool on;
+        if (!isOn(value, on)) {
+          Serial.println("ERR SET GLOBAL invalid_field");
+          return;
+        }
+        if (!_keyboard.setMenuHoldEnabled(on)) {
+          Serial.println("ERR SET GLOBAL save_failed");
+          return;
+        }
+        Serial.println("OK SET GLOBAL");
+        return;
+      }
       GlobalSettings &g = _keyboard.globals();
       uint32_t num;
       bool ok = true;
@@ -564,14 +591,16 @@ void SerialCli::processLine(const char *line) {
       }
       if (strcasecmp(field, "NAME") == 0) {
         memset(p.name, 0, sizeof(p.name));
-        for (uint8_t i = 0; i < SWATCH_NAME_LENGTH - 1 && value[i] != '\0'; ++i) {
-          const char ch = value[i];
-          p.name[i] = (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - 32)
-                    : (ch >= 32 && ch <= 126) ? ch : '_';
+        if (strcmp(value, "-") != 0) {
+          for (uint8_t i = 0; i < SWATCH_NAME_LENGTH - 1 && value[i] != '\0'; ++i) {
+            const char ch = value[i];
+            p.name[i] = (ch >= 'a' && ch <= 'z') ? static_cast<char>(ch - 32)
+                      : (ch >= 32 && ch <= 126) ? ch : '_';
+          }
         }
       } else if (strcasecmp(field, "COLORS") == 0) {
-        // Hex string, 6 digits per colour, picture key order.
-        const size_t length = strlen(value);
+        /* Hex string, 6 digits per colour, picture key order. */
+        const size_t length = strcmp(value, "-") == 0 ? 0 : strlen(value);
         if (length % 6 != 0 || length / 6 > SWATCH_COLORS) {
           Serial.println("ERR SET SWATCH invalid_colors");
           return;
@@ -628,16 +657,55 @@ void SerialCli::processLine(const char *line) {
       return;
     }
     if (strcasecmp(what, "PALETTE") == 0) {
-      uint32_t index, stop, r, gch, b;
-      if (!rangedNumber(next(), 0, NUM_PALETTES - 1, index) ||
-          !rangedNumber(next(), 0, PALETTE_MAX_STOPS - 1, stop) ||
+      uint32_t index;
+      if (!rangedNumber(next(), 0, NUM_PALETTES - 1, index)) {
+        Serial.println("ERR SET PALETTE invalid_value");
+        return;
+      }
+      Palette &p = _keyboard.palettes()[index];
+      const char *operation = next();
+      if (operation != nullptr && strcasecmp(operation, "STOPS") == 0) {
+        const char *hex = next();
+        if (hex == nullptr) {
+          Serial.println("ERR SET PALETTE invalid_colors");
+          return;
+        }
+        const size_t length = strcmp(hex, "-") == 0 ? 0 : strlen(hex);
+        const uint8_t count = static_cast<uint8_t>(length / 6);
+        if (length % 6 != 0 || (count != 0 && count < 2) || count > PALETTE_MAX_STOPS) {
+          Serial.println("ERR SET PALETTE invalid_colors");
+          return;
+        }
+        uint8_t parsed[PALETTE_MAX_STOPS][3] = {};
+        for (uint8_t i = 0; i < count; ++i) {
+          for (uint8_t c = 0; c < 3; ++c) {
+            char component[3] = { hex[i * 6 + c * 2], hex[i * 6 + c * 2 + 1], '\0' };
+            char *end = nullptr;
+            const long value = strtol(component, &end, 16);
+            if (end == nullptr || *end != '\0') {
+              Serial.println("ERR SET PALETTE invalid_colors");
+              return;
+            }
+            parsed[i][c] = static_cast<uint8_t>(value);
+          }
+        }
+        memset(p.color, 0, sizeof(p.color));
+        memcpy(p.color, parsed, sizeof(parsed));
+        p.count = count;
+        if (!_keyboard.savePalettes()) {
+          Serial.println("ERR SET PALETTE save_failed");
+          return;
+        }
+        Serial.println("OK SET PALETTE");
+        return;
+      }
+      uint32_t stop, r, gch, b;
+      if (!rangedNumber(operation, 0, PALETTE_MAX_STOPS - 1, stop) ||
           !rangedNumber(next(), 0, 255, r) || !rangedNumber(next(), 0, 255, gch) ||
           !rangedNumber(next(), 0, 255, b)) {
         Serial.println("ERR SET PALETTE invalid_value");
         return;
       }
-      Palette *palettes = _keyboard.palettes();
-      Palette &p = palettes[index];
       if (p.count == 0) {
         p.count = 2;
       }
@@ -653,7 +721,7 @@ void SerialCli::processLine(const char *line) {
       return;
     }
 
-    // Original single-layer syntax: SET <row> <col> <usage> <mods>.
+    /* Original single-layer syntax: SET <row> <col> <usage> <mods>. */
     uint32_t row, col, usage, mods;
     if (rangedNumber(what, 0, Config::ROWS - 1, row) && rangedNumber(next(), 0, Config::COLS - 1, col) && rangedNumber(next(), 0, 0xE7, usage) && rangedNumber(next(), 0, 0xFF, mods) && _keyboard.setKeyAction(0, row * Config::COLS + col, hidAction(usage, mods))) {
       Serial.printf("OK SET KEY layer=0 index=%lu\n",
@@ -741,8 +809,12 @@ void SerialCli::processLine(const char *line) {
                     led.output().subframesPerFrame());
       static const char *KP_MODES[] = { "BASE", "FIXED", "RANDOM", "CYCLE" };
       const KeypressColorSettings &kp = led.keypressColor();
-      Serial.printf(" kp_color=%s kp_rgb=%02X%02X%02X kp_step=%u\n",
+      Serial.printf(" kp_color=%s kp_rgb=%02X%02X%02X kp_step=%u custom=",
                     KP_MODES[kp.mode <= KP_COLOR_LAST ? kp.mode : 0], kp.r, kp.g, kp.b, kp.hueStep);
+      for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
+        Serial.printf("%02X%02X%02X", s.custom[i][0], s.custom[i][1], s.custom[i][2]);
+      }
+      Serial.println();
       return;
     }
     if (strcasecmp(what, "KPCOLOR") == 0) {
@@ -1016,6 +1088,28 @@ void SerialCli::processLine(const char *line) {
         Serial.println("ERR LED SAVE failed");
         return;
       }
+    } else if (strcasecmp(what, "CUSTOM") == 0) {
+      const char *hex = next();
+      if (hex == nullptr || strlen(hex) != Config::NUM_KEYS * 6) {
+        Serial.println("ERR LED CUSTOM invalid_colors");
+        return;
+      }
+      uint8_t parsed[Config::NUM_KEYS][3];
+      for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
+        for (uint8_t c = 0; c < 3; ++c) {
+          char component[3] = { hex[i * 6 + c * 2], hex[i * 6 + c * 2 + 1], '\0' };
+          char *end = nullptr;
+          const long value = strtol(component, &end, 16);
+          if (end == nullptr || *end != '\0' || value < 0 || value > 255) {
+            Serial.println("ERR LED CUSTOM invalid_colors");
+            return;
+          }
+          parsed[i][c] = static_cast<uint8_t>(value);
+        }
+      }
+      for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
+        led.setKeyColor(i, CRGB(parsed[i][0], parsed[i][1], parsed[i][2]));
+      }
     } else if (strcasecmp(what, "SET") == 0) {
       uint32_t index, r, g, b;
       if (!rangedNumber(next(), 0, Config::NUM_KEYS - 1, index) || !rangedNumber(next(), 0, 255, r) || !rangedNumber(next(), 0, 255, g) || !rangedNumber(next(), 0, 255, b)) {
@@ -1049,7 +1143,7 @@ void SerialCli::processLine(const char *line) {
   }
 
   if (strcasecmp(command, "RT") == 0) {
-    // Real-time I/O scheduler diagnostics (scan slots, I2C windows, LED clock).
+    /* Real-time I/O scheduler diagnostics (scan slots, I2C windows, LED clock). */
     const char *what = next();
     if (what != nullptr && strcasecmp(what, "RESET") == 0) {
       IoSched.resetStats();
@@ -1076,6 +1170,14 @@ void SerialCli::processLine(const char *line) {
 
   if (strcasecmp(command, "PRESET") == 0) {
     char *action = next();
+    if (action != nullptr && strcasecmp(action, "LIST") == 0) {
+      Serial.println("OK PRESET");
+      for (uint8_t i = 0; i < MULTIKEY_SLOT_COUNT; ++i) {
+        Serial.printf("SLOT %u %s\n", i + 1, _keyboard.presetExists(i) ? "SET" : "EMPTY");
+      }
+      Serial.println("END PRESET");
+      return;
+    }
     uint32_t slot;
     if (action == nullptr || !rangedNumber(next(), 1, MULTIKEY_SLOT_COUNT, slot)) {
       Serial.println("ERR PRESET invalid_arguments");
@@ -1091,13 +1193,6 @@ void SerialCli::processLine(const char *line) {
         Serial.println("ERR PRESET LOAD failed");
         return;
       }
-    } else if (strcasecmp(action, "LIST") == 0) {
-      Serial.println("OK PRESET");
-      for (uint8_t i = 0; i < MULTIKEY_SLOT_COUNT; ++i) {
-        Serial.printf("SLOT %u %s\n", i + 1, _keyboard.presetExists(i) ? "SET" : "EMPTY");
-      }
-      Serial.println("END PRESET");
-      return;
     } else {
       Serial.println("ERR PRESET unknown_action");
       return;

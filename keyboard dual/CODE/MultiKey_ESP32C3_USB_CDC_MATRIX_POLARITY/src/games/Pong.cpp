@@ -1,19 +1,19 @@
-// ============================================================================
-// PONG
-//
-// One-player Pong against the keyboard itself. Your paddle is the bottom row
-// of keys, the AI defends the top row. The ball speeds up slightly after
-// every paddle hit; first to 5 points wins. A point is scored when the ball
-// leaves the field on the opponent's side.
-//
-// Controls:  LEFT / RIGHT - move your paddle
-//            ENTER        - serve / restart
-// LEDs:      your paddle green, AI paddle red, ball white with a fading
-//            orange trail.
-// Display:   title, score (you : AI), serve prompt, win/lose banner.
-//
-// Estimated flash cost: ~2.5 KB program space (with FastLED already linked).
-// ============================================================================
+/*
+ * PONG
+ *
+ * One-player Pong against the keyboard itself. Your paddle is the bottom row
+ * of keys, the AI defends the top row. The ball speeds up slightly after
+ * every paddle hit; first to 5 points wins. A point is scored when the ball
+ * leaves the field on the opponent's side.
+ *
+ * Controls:  LEFT / RIGHT - move your paddle
+ *            ENTER        - serve / restart
+ * LEDs:      your paddle green, AI paddle red, ball white with a fading
+ *            orange trail.
+ * Display:   title, score (you : AI), serve prompt, win/lose banner.
+ *
+ * Estimated flash cost: ~2.5 KB program space (with FastLED already linked).
+ */
 
 #include "Games.h"
 #include "../../Keyboard.h"
@@ -56,7 +56,7 @@ public:
         if (static_cast<uint32_t>(nowMs - _lastTickMs) < _tickMs) { drawField(nowMs); return; }
         _lastTickMs = nowMs;
 
-        // AI follows the ball with one step per tick.
+        /* AI follows the ball with one step per tick. */
         if (_ai + PADDLE_W / 2 < _ballCol && _ai + PADDLE_W < Config::COLS) ++_ai;
         if (_ai + PADDLE_W / 2 > _ballCol && _ai > 0) --_ai;
 
@@ -177,8 +177,8 @@ private:
 
 PongGame pongGame;
 
-} // namespace
+} /* namespace */
 
 Game *pongGameInstance() { return &pongGame; }
 
-#endif // GAME_PONG
+#endif /* GAME_PONG */

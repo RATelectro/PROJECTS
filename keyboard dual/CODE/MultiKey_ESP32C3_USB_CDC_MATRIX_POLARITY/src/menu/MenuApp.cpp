@@ -11,8 +11,7 @@
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Timing
+/* Timing */
 
 constexpr uint32_t TRANSITION_ICON_MS = 520; // icon splash (slow enough to read)
 constexpr uint32_t TRANSITION_MS = 160;      // list slide
@@ -26,7 +25,7 @@ constexpr uint32_t NAV_BIND_TIMEOUT_MS = 6000;
 constexpr uint32_t TOAST_MS = 2200; // outlasts the ~0.7 s screen transition
 constexpr uint16_t GAMMA_STEPS = 16;
 
-// Picture layout: 7 keys wide (matrix rows) x 5 tall (matrix cols).
+/* Picture layout: 7 keys wide (matrix rows) x 5 tall (matrix cols). */
 constexpr uint8_t PIC_W = Config::ROWS;
 constexpr uint8_t PIC_H = Config::COLS;
 
@@ -36,11 +35,7 @@ inline uint8_t picToKey(uint8_t col, uint8_t row) { return col * Config::COLS + 
 inline uint8_t keyToPos(uint8_t key) { return keyPicRow(key) * PIC_W + keyPicCol(key); }
 inline uint8_t posToKey(uint8_t pos) { return picToKey(pos % PIC_W, pos / PIC_W); }
 
-// Boot chooser: holding all four red corner keys opens the menu.
-const uint8_t BOOT_RED_KEYS[4] = { 0, 30, 4, 34 }; // picture 1, 7, 29, 35
-
-// ---------------------------------------------------------------------------
-// HID key picker pages
+/* HID key picker pages */
 
 struct CharPage {
     const char *title;
@@ -72,8 +67,10 @@ constexpr uint8_t CHAR_PAGE_COUNT = sizeof(CHAR_PAGES) / sizeof(CHAR_PAGES[0]);
 constexpr uint8_t CHAR_COLS = 6;
 constexpr uint8_t CHAR_BUTTONS = 3; // bottom row: <PG, PG>, BACK
 
-// Dynamic titles must outlive buildList(): one shared buffer is enough since
-// only one list is built at a time.
+/*
+ * Dynamic titles must outlive buildList(): one shared buffer is enough since
+ * only one list is built at a time.
+ */
 char g_title[24];
 
 const uint8_t *iconForScreen(MenuApp::ScreenId id) {
@@ -155,14 +152,14 @@ const char *layerModeName(uint8_t mode) {
     }
 }
 
-// Copies at most maxChars characters of text.
+/* Copies at most maxChars characters of text. */
 void copyClipped(char *out, const char *text, uint8_t maxChars) {
     uint8_t i = 0;
     for (; i < maxChars && text[i] != '\0'; ++i) out[i] = text[i];
     out[i] = '\0';
 }
 
-// Inverted button cell with centred text.
+/* Inverted button cell with centred text. */
 void drawButton(Ssd1306 &d, int16_t x, int16_t y, int16_t w, const char *text, bool selected) {
     if (selected) d.fillRect(x, y, w, 8, true);
     else d.rect(x, y, w, 8, true);
@@ -170,7 +167,7 @@ void drawButton(Ssd1306 &d, int16_t x, int16_t y, int16_t w, const char *text, b
     d.drawText(tx, y + 1, text, !selected);
 }
 
-// 12x12 icon scaled 2x (24x24).
+/* 12x12 icon scaled 2x (24x24). */
 void drawIcon2x(Ssd1306 &d, int16_t x, int16_t y, const uint8_t *icon) {
     for (uint8_t row = 0; row < 12; ++row) {
         for (uint8_t col = 0; col < 12; ++col) {
@@ -179,10 +176,9 @@ void drawIcon2x(Ssd1306 &d, int16_t x, int16_t y, const uint8_t *icon) {
     }
 }
 
-} // namespace
+} /* namespace */
 
-// ===========================================================================
-// Lifecycle
+/* Lifecycle */
 
 void MenuApp::begin(MultiKey &keyboard) {
     _kbd = &keyboard;
@@ -224,8 +220,7 @@ void MenuApp::startGame(uint8_t index) {
     _lastActivityMs = millis();
 }
 
-// ===========================================================================
-// Input
+/* Input */
 
 void MenuApp::syncNavKeys() {
     if (_kbd == nullptr || _navRelocated) return;
@@ -241,7 +236,7 @@ bool MenuApp::isNavKey(uint8_t key) const {
 
 MenuInput MenuApp::readInput(uint32_t nowMs) {
     MenuInput in;
-    // Logical order of _nav: up, right, left, down, enter.
+    /* Logical order of _nav: up, right, left, down, enter. */
     bool press[5] = {}, rep[5] = {}, tap[5] = {}, longFired[5] = {}, held[5] = {};
     uint8_t accel = 1;
     for (uint8_t n = 0; n < 5; ++n) {
@@ -255,17 +250,21 @@ MenuInput MenuApp::readInput(uint32_t nowMs) {
             continue;
         }
         if (!_navDown[n]) continue;
-        // Track the physical key captured at press time: the logical key may
-        // have been moved (picker relocation) while it was held.
+        /*
+         * Track the physical key captured at press time: the logical key may
+         * have been moved (picker relocation) while it was held.
+         */
         if (!_kbd->isPressed(_navPhys[n])) {
             if (!_navLongFired[n] && !_navSuppressed[n]) tap[n] = true;
             _navDown[n] = false;
             _navSuppressed[n] = false;
             continue;
         }
-        // A key still held from the previous screen does nothing here: no
-        // repeat, no long press, and its release is not a tap (the ENTER that
-        // opened the colour picker used to pick and close it on release).
+        /*
+         * A key still held from the previous screen does nothing here: no
+         * repeat, no long press, and its release is not a tap (the ENTER that
+         * opened the colour picker used to pick and close it on release).
+         */
         if (_navSuppressed[n]) continue;
         const uint32_t heldMs = nowMs - _navDownMs[n];
         if (heldMs >= LONG_PRESS_MS) {
@@ -277,8 +276,10 @@ MenuInput MenuApp::readInput(uint32_t nowMs) {
         }
         if (static_cast<int32_t>(nowMs - _navNextRepeatMs[n]) >= 0) {
             rep[n] = true;
-            // Accelerate the longer the key is held: faster repeats, then
-            // bigger steps (value editors multiply their step by accel).
+            /*
+             * Accelerate the longer the key is held: faster repeats, then
+             * bigger steps (value editors multiply their step by accel).
+             */
             const uint32_t interval = heldMs < 1200 ? 110 : heldMs < 2500 ? 60 : 35;
             _navNextRepeatMs[n] = nowMs + interval;
             accel = heldMs < 1500 ? 1 : heldMs < 3000 ? 4 : 16;
@@ -333,10 +334,10 @@ void MenuApp::askConfirm(uint8_t action, int16_t param, const char *question) {
 void MenuApp::setNavOverlay(uint32_t nowMs, bool pulse) {
     const GlobalSettings &g = _kbd->globals();
     LedController &led = _kbd->led();
-    // Direct 0..255 level: the global LED brightness already attenuates.
+    /* Direct 0..255 level: the global LED brightness already attenuates. */
     const uint8_t v = g.menuNavBrightness > 255 ? 255 : static_cast<uint8_t>(g.menuNavBrightness);
     if (!pulse) {
-        // Menus: nav keys steadily lit (red, ENTER green), brighter while held.
+        /* Menus: nav keys steadily lit (red, ENTER green), brighter while held. */
         const CRGB navColor(v, 0, 0);
         const CRGB enterColor = CHSV(96, 255, qadd8(v, 60));
         for (uint8_t n = 0; n < 5; ++n) {
@@ -348,10 +349,12 @@ void MenuApp::setNavOverlay(uint32_t nowMs, bool pulse) {
         return;
     }
 
-    // Colour picker: the nav keys show the palette colour under them and only
-    // flash their nav colours briefly (navPulseMs every navPulseEveryMs, a
-    // triangle envelope with extra brightness and a hue shift at its peak),
-    // so the whole palette stays visible. A held nav key still lights up.
+    /*
+     * Colour picker: the nav keys show the palette colour under them and only
+     * flash their nav colours briefly (navPulseMs every navPulseEveryMs, a
+     * triangle envelope with extra brightness and a hue shift at its peak),
+     * so the whole palette stays visible. A held nav key still lights up.
+     */
     const UiSettings &ui = _kbd->ui();
     const uint32_t every = ui.navPulseEveryMs < 200 ? 200 : ui.navPulseEveryMs;
     const uint32_t t = nowMs % every;
@@ -380,8 +383,7 @@ void MenuApp::setNavOverlay(uint32_t nowMs, bool pulse) {
     }
 }
 
-// ===========================================================================
-// Screen stack
+/* Screen stack */
 
 void MenuApp::pushScreen(ScreenId id, int16_t param, int16_t param2) {
     if (_depth >= sizeof(_stack) / sizeof(_stack[0])) return;
@@ -393,7 +395,7 @@ void MenuApp::pushScreen(ScreenId id, int16_t param, int16_t param2) {
 
 void MenuApp::popScreen() {
     if (_depth <= 1) {
-        // Slide out of the menu tree entirely.
+        /* Slide out of the menu tree entirely. */
         _transitionTarget = { SCR_MAIN, 0, 0 };
         _transitionForward = false;
         _transitionStartedMs = millis();
@@ -419,8 +421,7 @@ void MenuApp::popToScreen(ScreenId id) {
     popScreen();
 }
 
-// ===========================================================================
-// Main update
+/* Main update */
 
 void MenuApp::update(uint32_t nowMs) {
     if (_kbd == nullptr) return;
@@ -450,8 +451,10 @@ void MenuApp::update(uint32_t nowMs) {
         handleBootChooser(in, nowMs);
         break;
     case STATE_TRANSITION: {
-        // A key press finishes the animation at once and is handled by the
-        // new screen, so fast navigation never loses presses.
+        /*
+         * A key press finishes the animation at once and is handled by the
+         * new screen, so fast navigation never loses presses.
+         */
         const bool pressed = in.up || in.down || in.left || in.right || in.enter || in.pressedBody;
         const bool closing = _depth == 0 && !_transitionForward;
         if (static_cast<uint32_t>(nowMs - _transitionStartedMs) >= TRANSITION_MS + TRANSITION_ICON_MS ||
@@ -499,14 +502,16 @@ void MenuApp::update(uint32_t nowMs) {
     if (_state == STATE_IDLE) return; // closed this tick
     if (_state != stateBefore || _depth != depthBefore) consumeNavKeys();
 
-    // LEDs: picker palette first, nav keys last so nothing covers them.
-    // (Games and the boot chooser own the whole matrix.)
+    /*
+     * LEDs: picker palette first, nav keys last so nothing covers them.
+     * (Games and the boot chooser own the whole matrix.)
+     */
     if (_state == STATE_COLOR_PICKER) renderPickerLeds(nowMs);
     if (_state != STATE_GAME && _state != STATE_BOOT_CHOOSER) {
         setNavOverlay(nowMs, _state == STATE_COLOR_PICKER);
     }
 
-    // Render one display frame.
+    /* Render one display frame. */
     Ssd1306 &d = Display;
     d.clear();
     switch (_state) {
@@ -536,8 +541,10 @@ void MenuApp::update(uint32_t nowMs) {
 void MenuApp::drawTransition(Ssd1306 &d, uint32_t nowMs) {
     const uint32_t elapsed = nowMs - _transitionStartedMs;
     if (elapsed < TRANSITION_ICON_MS) {
-        // Phase 1: the target's icon (2x, white on black) slides to the
-        // centre with the screen name under it.
+        /*
+         * Phase 1: the target's icon (2x, white on black) slides to the
+         * centre with the screen name under it.
+         */
         const bool closing = _depth == 0 && !_transitionForward;
         const uint8_t *icon = iconForScreen(_transitionTarget.id);
         const int16_t centre = (Config::OLED_WIDTH - 24) / 2;
@@ -565,7 +572,7 @@ void MenuApp::drawTransition(Ssd1306 &d, uint32_t nowMs) {
         d.drawText(x - centre + tx, 40, title, true);
         return;
     }
-    // Phase 2: the screen slides in.
+    /* Phase 2: the screen slides in. */
     const uint32_t slideElapsed = elapsed - TRANSITION_ICON_MS;
     int16_t off = 0;
     if (slideElapsed < TRANSITION_MS) {
@@ -643,19 +650,18 @@ void MenuApp::drawListHints(Ssd1306 &d, int16_t xOff, const MenuList &list) cons
     }
 }
 
-// ===========================================================================
-// Boot chooser
+/* Boot chooser */
 
 void MenuApp::handleBootChooser(const MenuInput &in, uint32_t nowMs) {
     LedController &led = _kbd->led();
     constexpr uint32_t FLASH_MS = 250;
     (void)in;
 
-    // Phase 2: the red keys flashed once - slide forward into the main menu.
+    /* Phase 2: the red keys flashed once - slide forward into the main menu. */
     if (_bootFlashStartedMs != 0) {
         const uint32_t elapsed = nowMs - _bootFlashStartedMs;
         const CRGB flashColor = (elapsed / 60) & 1 ? CRGB::White : CRGB(255, 0, 0);
-        for (uint8_t k = 0; k < 4; ++k) led.setOverlayColor(BOOT_RED_KEYS[k], flashColor);
+        for (uint8_t k = 0; k < 4; ++k) led.setOverlayColor(Config::MENU_CORNER_KEYS[k], flashColor);
         if (elapsed >= FLASH_MS) {
             led.clearOverlay();
             pushScreen(SCR_MAIN);
@@ -663,11 +669,11 @@ void MenuApp::handleBootChooser(const MenuInput &in, uint32_t nowMs) {
         return;
     }
 
-    // Phase 1: red corners lit; holding all four opens the main menu.
+    /* Phase 1: red corners lit; holding all four opens the main menu. */
     uint8_t redPressed = 0;
     for (uint8_t k = 0; k < 4; ++k) {
-        led.setOverlayColor(BOOT_RED_KEYS[k], CRGB(255, 0, 0));
-        if (_kbd->isPressed(BOOT_RED_KEYS[k])) ++redPressed;
+        led.setOverlayColor(Config::MENU_CORNER_KEYS[k], CRGB(255, 0, 0));
+        if (_kbd->isPressed(Config::MENU_CORNER_KEYS[k])) ++redPressed;
     }
     if (redPressed == 4) {
         _bootFlashStartedMs = nowMs;
@@ -696,14 +702,13 @@ void MenuApp::drawBootChooser(Ssd1306 &d, uint32_t nowMs) {
     drawHintBar(d, 0, line);
 }
 
-// ===========================================================================
-// Key editor: keymap table
+/* Key editor: keymap table */
 
 void MenuApp::keyLabel(const KeyAction &action, char *out, uint8_t maxChars) const {
     if (action.type == ACTION_TRANSPARENT) {
         copyClipped(out, "..", maxChars);
     } else if (action.type == ACTION_LAYER) {
-        // L = hold (momentary), S = switch, T = toggle (modal); 1-based layer.
+        /* L = hold (momentary), S = switch, T = toggle (modal); 1-based layer. */
         const char mode = action.layerMode == LAYER_SWITCH ? 'S' : action.layerMode == LAYER_MODAL ? 'T' : 'L';
         char buf[6];
         snprintf(buf, sizeof(buf), "%c%u", mode, action.layer + 1);
@@ -716,8 +721,10 @@ void MenuApp::keyLabel(const KeyAction &action, char *out, uint8_t maxChars) con
 }
 
 void MenuApp::drawKeyGrid(Ssd1306 &d, int16_t xOff, const Screen &screen, uint32_t nowMs) {
-    // Physical orientation (as in the webapp): 7 keys wide x 5 tall.
-    // Rows 9..53, then the yellow band: EXIT cell + selected key details.
+    /*
+     * Physical orientation (as in the webapp): 7 keys wide x 5 tall.
+     * Rows 9..53, then the yellow band: EXIT cell + selected key details.
+     */
     constexpr uint8_t CELL_W = 18;
     constexpr uint8_t CELL_H = 9;
     const bool colourMode = screen.id == SCR_LED_PERKEY;
@@ -751,7 +758,7 @@ void MenuApp::drawKeyGrid(Ssd1306 &d, int16_t xOff, const Screen &screen, uint32
         d.drawText(tx, y + 1, label, !selected);
     }
 
-    // Yellow band: EXIT "key" below the table + details of the cursor key.
+    /* Yellow band: EXIT "key" below the table + details of the cursor key. */
     const bool onExit = _gridCursor == 255;
     (void)nowMs;
     drawButton(d, xOff, 56, 26, "EXIT", onExit);
@@ -790,8 +797,10 @@ void MenuApp::drawKeyGrid(Ssd1306 &d, int16_t xOff, const Screen &screen, uint32
 }
 
 void MenuApp::handleKeyGrid(Screen &screen, const MenuInput &in) {
-    // All four arrows move (the table has an EXIT "key" under its bottom
-    // row instead of LEFT-to-leave); ENTER or pressing the physical key opens.
+    /*
+     * All four arrows move (the table has an EXIT "key" under its bottom
+     * row instead of LEFT-to-leave); ENTER or pressing the physical key opens.
+     */
     const bool colourMode = screen.id == SCR_LED_PERKEY;
     _editLayer = static_cast<uint8_t>(screen.param);
     if (_gridCursor != 255 && _gridCursor >= Config::NUM_KEYS) _gridCursor = 0;
@@ -837,8 +846,7 @@ void MenuApp::handleKeyGrid(Screen &screen, const MenuInput &in) {
     }
 }
 
-// ===========================================================================
-// Key editor: HID usage grid
+/* Key editor: HID usage grid */
 
 void MenuApp::fillCharGrid() {
     if (_charPage >= CHAR_PAGE_COUNT) _charPage = 0;
@@ -867,7 +875,7 @@ void MenuApp::drawCharGrid(Ssd1306 &d, int16_t xOff, uint32_t nowMs) {
         if (selected) d.fillRect(x, y - 1, CELL_W - 1, 9, true);
         d.drawText(x + 1, y, label, !selected);
     }
-    // Yellow band: page buttons and BACK, reached by moving down.
+    /* Yellow band: page buttons and BACK, reached by moving down. */
     static const char *buttons[CHAR_BUTTONS] = { "<PG", "PG>", "BACK" };
     for (uint8_t b = 0; b < CHAR_BUTTONS; ++b) {
         drawButton(d, xOff + b * 28, 56, 26, buttons[b], _charCursor == _charCount + b);
@@ -926,8 +934,7 @@ void MenuApp::handleCharGrid(Screen &screen, const MenuInput &in) {
     _charCursor = static_cast<uint8_t>(_charCount + button); // stay on the button
 }
 
-// ===========================================================================
-// Value editor
+/* Value editor */
 
 const char *MenuApp::valueName(uint8_t target, uint16_t value) const {
     switch (target) {
@@ -941,7 +948,7 @@ const char *MenuApp::valueName(uint8_t target, uint16_t value) const {
     case VT_LED_DITHER_MIN: return value ? "LEVELS ROUNDED" : "OFF";
     case VT_LED_CLOCK: return value ? "MAX ~740HZ" : "GRID 400HZ";
     case VT_LED_ENABLE: case VT_FLASH_ENABLE: case VT_LED_DITHER: case VT_LED_JITTER: case VT_MK_ENABLE:
-    case VT_MK_SLAVE_SAVE: case VT_BOOT_MENU_ENABLE:
+    case VT_MK_SLAVE_SAVE: case VT_BOOT_MENU_ENABLE: case VT_MENU_HOLD_ENABLE:
         return value ? "ON" : "OFF";
     case VT_USB_MODE: return value ? "CONFIG" : "HID";
     case VT_BT_MODE: return value ? "COM PORT" : "HID";
@@ -959,6 +966,7 @@ void MenuApp::editValue(const char *title, uint16_t current, uint16_t min,
                         uint16_t max, uint16_t step, bool brightness, uint8_t target) {
     _valueTitle = title;
     _valueWorking = current < min ? min : current > max ? max : current;
+    _valueOriginal = _valueWorking;
     _valueMin = min;
     _valueMax = max;
     _valueStep = step ? step : 1;
@@ -1011,6 +1019,10 @@ void MenuApp::drawValueEdit(Ssd1306 &d, int16_t xOff) {
 
 void MenuApp::handleValueEdit(const MenuInput &in) {
     if (in.left) {
+        /* OLED brightness previews live (RAM only); cancel restores the saved level. */
+        if (_valueTarget == VT_OLED_BRIGHT && _valueWorking != _valueOriginal) {
+            Display.setBrightness(static_cast<uint8_t>(_valueOriginal));
+        }
         _state = STATE_SCREEN; // cancel
         return;
     }
@@ -1021,7 +1033,7 @@ void MenuApp::handleValueEdit(const MenuInput &in) {
     }
 
     if (_valueBrightnessRange != 0) {
-        // Nonlinear brightness: 16 perceptual (gamma) steps inside a range.
+        /* Nonlinear brightness: 16 perceptual (gamma) steps inside a range. */
         static const uint16_t rangeLo[4] = { 0, 0, 50, 100 };
         static const uint16_t rangeHi[4] = { 0, 50, 100, 255 };
         const uint16_t lo = rangeLo[_valueBrightnessRange];
@@ -1037,6 +1049,7 @@ void MenuApp::handleValueEdit(const MenuInput &in) {
         if (in.upRep || in.downRep) {
             _valueWorking = lo + (static_cast<uint32_t>(gammaBrightness(
                 static_cast<uint8_t>(stepIndex * 255 / (GAMMA_STEPS - 1)))) * (hi - lo)) / 255;
+            if (_valueTarget == VT_OLED_BRIGHT) Display.setBrightness(static_cast<uint8_t>(_valueWorking));
         }
         if (in.right) _valueBrightnessRange = _valueBrightnessRange >= 3 ? 0 : _valueBrightnessRange + 1;
         return;
@@ -1051,8 +1064,11 @@ void MenuApp::handleValueEdit(const MenuInput &in) {
         _valueWorking = _valueWorking < _valueMin + step ? _valueMin
                         : static_cast<uint16_t>(_valueWorking - step);
     }
+    if ((in.upRep || in.downRep) && _valueTarget == VT_OLED_BRIGHT) {
+        Display.setBrightness(static_cast<uint8_t>(_valueWorking));
+    }
     if (in.right) {
-        // RIGHT = option: gamma ranges for brightness, step size otherwise.
+        /* RIGHT = option: gamma ranges for brightness, step size otherwise. */
         if (_valueBrightness) {
             _valueBrightnessRange = 1;
         } else {
@@ -1134,6 +1150,12 @@ void MenuApp::applyValue(uint16_t value) {
     case VT_OLED_SLEEP: g.oledSleepTimeoutMs = static_cast<uint32_t>(value) * 1000; _kbd->noteGlobalsChanged(); break;
     case VT_BOOT_TIME: g.bootMenuTimeMs = value < 1000 ? 1000 : value; _kbd->noteGlobalsChanged(); break;
     case VT_NAV_BRIGHT: g.menuNavBrightness = value; _kbd->noteGlobalsChanged(); break;
+    case VT_OLED_BRIGHT:
+        if (!_kbd->setOledBrightness(static_cast<uint8_t>(value))) toast("SAVE FAILED");
+        break;
+    case VT_MENU_HOLD_ENABLE:
+        if (!_kbd->setMenuHoldEnabled(value != 0)) toast("SAVE FAILED");
+        break;
     case VT_MK_ID: g.multikeyId = value > 5 ? 5 : static_cast<uint8_t>(value); _kbd->noteGlobalsChanged(); _kbd->applyGlobalSettings(); break;
     case VT_MK_ENABLE: g.multikeyEnabled = value ? 1 : 0; _kbd->noteGlobalsChanged(); _kbd->applyGlobalSettings(); break;
     case VT_MK_SLAVE_SAVE: g.saveSlaveChanges = value ? 1 : 0; _kbd->noteGlobalsChanged(); break;
@@ -1156,17 +1178,18 @@ void MenuApp::applyValue(uint16_t value) {
     }
 }
 
-// ===========================================================================
-// Colour picker
-//
-// The keyboard shows a palette: colour i on physical key i+1 (picture order).
-//   key click      select that colour (click it again: drop the blend)
-//   UP / DOWN      previous / next colour      hold: previous / next palette
-//   LEFT / RIGHT   tap: cancel / palette type  hold: blend toward the left /
-//                                              right neighbour colour
-//   ENTER          tap or hold: pick the colour and leave
-// The selected key sweeps darker-brighter; the nav keys pulse every 2 s and
-// jump to a free corner when the selected colour sits under them.
+/*
+ * Colour picker
+ *
+ * The keyboard shows a palette: colour i on physical key i+1 (picture order).
+ *   key click      select that colour (click it again: drop the blend)
+ *   UP / DOWN      previous / next colour      hold: previous / next palette
+ *   LEFT / RIGHT   tap: cancel / palette type  hold: blend toward the left /
+ *                                              right neighbour colour
+ *   ENTER          tap or hold: pick the colour and leave
+ * The selected key sweeps darker-brighter; the nav keys pulse every 2 s and
+ * jump to a free corner when the selected colour sits under them.
+ */
 
 uint8_t MenuApp::pickerPaletteCount(uint8_t type) const {
     switch (type) {
@@ -1237,7 +1260,7 @@ void MenuApp::pickerUpdateColor() {
         _pkColor = base;
         return;
     }
-    // Blend toward the previous (left) or next (right) palette colour.
+    /* Blend toward the previous (left) or next (right) palette colour. */
     const int16_t neighbour = _pkMorph < 0 ? _pkSel - 1 : _pkSel + 1;
     if (neighbour < 0 || neighbour >= count) {
         _pkColor = base;
@@ -1260,10 +1283,12 @@ void MenuApp::relocateNavForPicker() {
     const uint8_t selKey = posToKey(_pkSel);
     if (!isNavKey(selKey)) return; // nothing covered: leave the cluster alone
 
-    // Shift the whole nav cluster (its shape as configured) so it neither
-    // leaves the keyboard nor covers the selected key; prefer the spot
-    // farthest from the selected key (usually a corner), then the smallest
-    // shift.
+    /*
+     * Shift the whole nav cluster (its shape as configured) so it neither
+     * leaves the keyboard nor covers the selected key; prefer the spot
+     * farthest from the selected key (usually a corner), then the smallest
+     * shift.
+     */
     const uint8_t *home = _kbd->globals().oledNavKeys;
     const int8_t sc = static_cast<int8_t>(keyPicCol(selKey));
     const int8_t sr = static_cast<int8_t>(keyPicRow(selKey));
@@ -1300,7 +1325,7 @@ void MenuApp::startColorPicker(uint8_t target, int16_t param, int16_t param2, CR
     _colorTarget = target;
     _colorParam = param;
     _colorParam2 = param2;
-    // Start on the fixed-palette colour closest to the current one.
+    /* Start on the fixed-palette colour closest to the current one. */
     _pkType = PICK_FIXED;
     _pkPalette = 0;
     _pkSel = 0;
@@ -1358,7 +1383,7 @@ void MenuApp::handleColorPicker(const MenuInput &in, uint32_t nowMs) {
         if (in.tapDown) pickerSelect(_pkSel + 1 < count ? _pkSel + 1 : 0);
     }
 
-    // Held up/down: step through the palettes of the current type.
+    /* Held up/down: step through the palettes of the current type. */
     int8_t paletteStep = 0;
     if (in.longUp || in.longDown) {
         paletteStep = in.longUp ? -1 : 1;
@@ -1375,7 +1400,7 @@ void MenuApp::handleColorPicker(const MenuInput &in, uint32_t nowMs) {
         relocateNavForPicker();
     }
 
-    // Tap right: next palette type (option).
+    /* Tap right: next palette type (option). */
     if (in.tapRight) {
         _pkType = static_cast<uint8_t>((_pkType + 1) % PICK_TYPES);
         if (_pkPalette >= pickerPaletteCount(_pkType)) _pkPalette = 0;
@@ -1384,7 +1409,7 @@ void MenuApp::handleColorPicker(const MenuInput &in, uint32_t nowMs) {
         relocateNavForPicker();
     }
 
-    // Held left/right: blend toward the neighbour colour; the amount stays.
+    /* Held left/right: blend toward the neighbour colour; the amount stays. */
     if (in.leftHeld != in.rightHeld && count > 0) {
         const int32_t delta = static_cast<int32_t>(dt) * 1000 / static_cast<int32_t>(MORPH_FULL_MS);
         int32_t morph = _pkMorph + (in.rightHeld ? delta : -delta);
@@ -1403,7 +1428,7 @@ void MenuApp::renderPickerLeds(uint32_t nowMs) {
         led.setOverlayColor(posToKey(pos), pos < count ? pickerColor(pos) : CRGB::Black);
     }
     if (count == 0) return;
-    // Selected key: its (possibly blended) colour sweeping darker-brighter.
+    /* Selected key: its (possibly blended) colour sweeping darker-brighter. */
     const UiSettings &ui = _kbd->ui();
     const uint32_t period = ui.selSweepMs < 100 ? 100 : ui.selSweepMs;
     const uint32_t t = nowMs % period;
@@ -1423,7 +1448,7 @@ void MenuApp::drawColorPicker(Ssd1306 &d, int16_t xOff, uint32_t nowMs) {
     d.drawText(xOff + 1, 0, line, true);
     d.hline(xOff, 8, Config::OLED_WIDTH, true);
 
-    // Mini map of the keyboard: filled = selected, dot = nav key, box = colour.
+    /* Mini map of the keyboard: filled = selected, dot = nav key, box = colour. */
     const uint8_t count = pickerColorCount();
     for (uint8_t pos = 0; pos < Config::NUM_KEYS; ++pos) {
         const int16_t x = xOff + 1 + (pos % PIC_W) * 8;
@@ -1439,11 +1464,11 @@ void MenuApp::drawColorPicker(Ssd1306 &d, int16_t xOff, uint32_t nowMs) {
         d.drawText(px, 14, "EMPTY", true);
         d.drawText(px, 24, "PALETTE", true);
     } else if (_pkMorphShownMs != 0 && nowMs - _pkMorphShownMs < MORPH_SHOW_MS) {
-        // Blend amount, shown while it changes and a little after.
+        /* Blend amount, shown while it changes and a little after. */
         snprintf(line, sizeof(line), "BLEND %u%%", static_cast<unsigned>(abs(_pkMorph) / 10));
         d.drawText(px, 12, line, true);
         d.drawText(px, 21, _pkMorph < 0 ? GLYPH_LEFT " PREV" : _pkMorph > 0 ? GLYPH_RIGHT " NEXT" : "NONE", true);
-        // -100 % .. +100 % bar with a centre mark.
+        /* -100 % .. +100 % bar with a centre mark. */
         d.rect(px, 31, 64, 7, true);
         d.fillRect(px + 31, 30, 1, 9, true);
         const int16_t w = static_cast<int16_t>(abs(_pkMorph) * 30 / 1000);
@@ -1527,8 +1552,7 @@ void MenuApp::applyColor(CRGB color) {
     }
 }
 
-// ===========================================================================
-// List screens
+/* List screens */
 
 void MenuApp::buildList(Screen &screen, MenuList &list) {
     char line[24];
@@ -1768,14 +1792,18 @@ void MenuApp::buildList(Screen &screen, MenuList &list) {
         list.begin("SCREEN");
         snprintf(line, sizeof(line), "SLEEP %lus", static_cast<unsigned long>(g.oledSleepTimeoutMs / 1000));
         list.addItem(line, 0);
-        list.addItem("NAV KEYS", 1, ITEM_SUB);
+        snprintf(line, sizeof(line), "BRIGHTNESS %u", _kbd->oledBrightness());
+        list.addItem(line, 1);
+        list.addItem("NAV KEYS", 2, ITEM_SUB);
         snprintf(line, sizeof(line), "BOOT MENU %s", g.bootMenuEnabled ? "ON" : "OFF");
-        list.addItem(line, 2);
-        snprintf(line, sizeof(line), "BOOT TIME %ums", g.bootMenuTimeMs);
         list.addItem(line, 3);
-        snprintf(line, sizeof(line), "NAV LED BRIGHT %u", g.menuNavBrightness);
+        snprintf(line, sizeof(line), "CORNER HOLD OPEN %s", _kbd->menuHoldEnabled() ? "ON" : "OFF");
         list.addItem(line, 4);
-        list.addItem("PICKER LED FX", 5, ITEM_SUB);
+        snprintf(line, sizeof(line), "BOOT TIME %ums", g.bootMenuTimeMs);
+        list.addItem(line, 5);
+        snprintf(line, sizeof(line), "NAV LED BRIGHT %u", g.menuNavBrightness);
+        list.addItem(line, 6);
+        list.addItem("PICKER LED FX", 7, ITEM_SUB);
         break;
     }
     case SCR_PICKER_FX: {
@@ -1835,7 +1863,7 @@ void MenuApp::handleScreen(const MenuInput &in, uint32_t nowMs) {
         return;
     case SCR_NAVKEYS:
         if (_navBindIndex != 255) {
-            // Waiting for the new key: any key (nav keys included) binds.
+            /* Waiting for the new key: any key (nav keys included) binds. */
             if (nowMs - _navBindStartedMs > NAV_BIND_TIMEOUT_MS) {
                 _navBindIndex = 255;
                 return;
@@ -1844,8 +1872,10 @@ void MenuApp::handleScreen(const MenuInput &in, uint32_t nowMs) {
             for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
                 if (!_kbd->justPressed(i)) continue;
                 GlobalSettings &g = _kbd->globals();
-                // Binding a key already used by another direction swaps the
-                // two, so the five nav keys always stay distinct.
+                /*
+                 * Binding a key already used by another direction swaps the
+                 * two, so the five nav keys always stay distinct.
+                 */
                 for (uint8_t n = 0; n < 5; ++n) {
                     if (n != _navBindIndex && g.oledNavKeys[n] == i) g.oledNavKeys[n] = g.oledNavKeys[_navBindIndex];
                 }
@@ -1938,7 +1968,7 @@ int8_t MenuApp::handleList(Screen &screen, const MenuInput &in, MenuList &list) 
             _gridCursor = 0;
             pushScreen(SCR_KEYGRID, screen.param, 0);
         } else if (v == 2) {
-            // Cycle through common names (no text entry on 5 nav keys).
+            /* Cycle through common names (no text entry on 5 nav keys). */
             static const char *names[] = { "BASE", "NUMBERS", "SYMBOLS", "FN", "MEDIA",
                                            "GAMING", "NAV", "MACRO" };
             const char *current = _kbd->layerName(static_cast<uint8_t>(screen.param));
@@ -1955,7 +1985,7 @@ int8_t MenuApp::handleList(Screen &screen, const MenuInput &in, MenuList &list) 
         _editKey = static_cast<uint8_t>(screen.param);
         _editLayer = static_cast<uint8_t>(screen.param2);
         if (v == 0) {
-            // Open the HID grid on the key's current usage when possible.
+            /* Open the HID grid on the key's current usage when possible. */
             const KeyAction current = _kbd->keyAction(_editLayer, _editKey);
             _charPage = 0;
             _charCursor = 0;
@@ -1975,7 +2005,7 @@ int8_t MenuApp::handleList(Screen &screen, const MenuInput &in, MenuList &list) 
             toast("KEY SAVED");
             popScreen(); // back to the keymap table
         } else {
-            // EXIT KEY EDITOR: leave the table as well.
+            /* EXIT KEY EDITOR: leave the table as well. */
             popToScreen(SCR_KEYGRID);
             if (_depth >= 1) popScreen();
         }
@@ -2139,11 +2169,13 @@ int8_t MenuApp::handleList(Screen &screen, const MenuInput &in, MenuList &list) 
         const GlobalSettings &g = _kbd->globals();
         switch (v) {
         case 0: editValue("SCREEN SLEEP", g.oledSleepTimeoutMs / 1000, 0, 3600, 5, false, VT_OLED_SLEEP); break;
-        case 1: pushScreen(SCR_NAVKEYS); break;
-        case 2: editValue("BOOT MENU", g.bootMenuEnabled, 0, 1, 1, false, VT_BOOT_MENU_ENABLE); break;
-        case 3: editValue("BOOT MENU TIME", g.bootMenuTimeMs, 1000, 60000, 250, false, VT_BOOT_TIME); break;
-        case 4: editValue("NAV LED BRIGHT", g.menuNavBrightness, 0, 255, 1, true, VT_NAV_BRIGHT); break;
-        case 5: pushScreen(SCR_PICKER_FX); break;
+        case 1: editValue("OLED BRIGHTNESS", _kbd->oledBrightness(), 0, 255, 1, true, VT_OLED_BRIGHT); break;
+        case 2: pushScreen(SCR_NAVKEYS); break;
+        case 3: editValue("BOOT MENU", g.bootMenuEnabled, 0, 1, 1, false, VT_BOOT_MENU_ENABLE); break;
+        case 4: editValue("CORNER HOLD OPEN", _kbd->menuHoldEnabled(), 0, 1, 1, false, VT_MENU_HOLD_ENABLE); break;
+        case 5: editValue("BOOT MENU TIME", g.bootMenuTimeMs, 1000, 60000, 250, false, VT_BOOT_TIME); break;
+        case 6: editValue("NAV LED BRIGHT", g.menuNavBrightness, 0, 255, 1, true, VT_NAV_BRIGHT); break;
+        case 7: pushScreen(SCR_PICKER_FX); break;
         }
         return MENU_NONE;
     }

@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MultiKey System Redesign — Architecture Discussion</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1017;
+      --panel: #111925;
+      --panel-2: #151f2d;
+      --line: #2a394b;
+      --text: #e7edf5;
+      --muted: #a6b4c5;
+      --blue: #72b7ff;
+      --cyan: #64ddd2;
+      --green: #83d69a;
+      --amber: #f2c66d;
+      --red: #f39a9a;
+      --violet: #c2a5ff;
+      --code: #0a111b;
+      --shadow: 0 12px 36px rgba(0,0,0,.22);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      background: radial-gradient(circle at 15% -10%, #19304a 0, transparent 34rem), var(--bg);
+      color: var(--text);
+      font: 15px/1.62 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: #b6d9ff; }
+    .wrap { width: min(1420px, calc(100% - 40px)); margin: 0 auto; }
+    header.hero { padding: 54px 0 30px; }
+    .eyebrow { color: var(--cyan); font-size: 12px; font-weight: 750; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { margin: 9px 0 14px; max-width: 980px; font-size: clamp(30px, 4.2vw, 53px); line-height: 1.1; letter-spacing: -.035em; }
+    h2 { margin: 0 0 16px; font-size: 27px; line-height: 1.25; letter-spacing: -.015em; }
+    h3 { margin: 22px 0 9px; font-size: 19px; line-height: 1.35; }
+    h4 { margin: 16px 0 6px; font-size: 15px; color: #dbe8f7; }
+    p { margin: 8px 0 13px; }
+    .subtitle { max-width: 980px; color: var(--muted); font-size: 17px; }
+    .badges, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badges { margin-top: 20px; }
+    .tag {
+      display: inline-block; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px;
+      color: var(--muted); background: rgba(255,255,255,.025); font-size: 11px; font-weight: 750;
+      letter-spacing: .035em; text-transform: uppercase; white-space: nowrap;
+    }
+    .tag.existing { color: var(--blue); border-color: #315778; }
+    .tag.request { color: var(--violet); border-color: #5e4d80; }
+    .tag.recommend { color: var(--green); border-color: #356347; }
+    .tag.decision { color: var(--amber); border-color: #6e5a2f; }
+    .tag.risk { color: var(--red); border-color: #744343; }
+    nav.toc {
+      position: sticky; top: 0; z-index: 10; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+      background: rgba(11,16,23,.94); backdrop-filter: blur(14px);
+    }
+    nav.toc .wrap { display: flex; gap: 5px 17px; flex-wrap: wrap; padding: 10px 0; }
+    nav.toc a { color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 650; }
+    nav.toc a:hover { color: var(--text); }
+    main { padding: 24px 0 70px; }
+    section.card {
+      margin: 22px 0; padding: 27px; border: 1px solid var(--line); border-radius: 15px;
+      background: linear-gradient(145deg, rgba(21,31,45,.97), rgba(15,23,34,.97)); box-shadow: var(--shadow);
+      scroll-margin-top: 66px;
+    }
+    .grid2, .grid3, .grid4 { display: grid; gap: 15px; }
+    .grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .mini {
+      padding: 16px; border: 1px solid var(--line); border-radius: 11px; background: rgba(5,11,18,.24);
+    }
+    .mini h3, .mini h4 { margin-top: 0; }
+    .callout { margin: 15px 0; padding: 14px 17px; border-left: 3px solid var(--blue); background: #101d2b; border-radius: 0 9px 9px 0; }
+    .callout.good { border-color: var(--green); background: #102019; }
+    .callout.warn { border-color: var(--amber); background: #241e12; }
+    .callout.danger { border-color: var(--red); background: #251719; }
+    .callout > :last-child { margin-bottom: 0; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .big { font-size: 17px; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
+    code { padding: 1px 4px; border-radius: 4px; color: #c9e4ff; background: var(--code); font-size: .91em; }
+    pre {
+      overflow: auto; margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 9px;
+      background: var(--code); color: #d3e2ef; font-size: 12.5px; line-height: 1.55;
+    }
+    pre code { padding: 0; background: none; color: inherit; }
+    ul, ol { margin: 8px 0; padding-left: 22px; }
+    li { margin: 4px 0; }
+    .tight li { margin: 2px 0; }
+    .checklist { list-style: none; padding-left: 0; }
+    .checklist li { position: relative; padding-left: 20px; }
+    .checklist li::before { content: ""; position: absolute; left: 2px; top: .72em; width: 7px; height: 7px; border: 1px solid var(--cyan); border-radius: 2px; }
+    .table-wrap { overflow-x: auto; margin: 13px 0; border: 1px solid var(--line); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; min-width: 690px; background: rgba(5,11,18,.18); }
+    .mini .table-wrap table { min-width: 540px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: #c9d7e6; background: #152131; font-size: 11px; letter-spacing: .045em; text-transform: uppercase; }
+    td { font-size: 13px; }
+    tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: rgba(114,183,255,.035); }
+    .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 15px 0; }
+    .flow .box { flex: 1 1 130px; min-width: 120px; padding: 12px; border: 1px solid #35506b; border-radius: 9px; background: #102033; text-align: center; }
+    .flow .arrow { align-self: center; color: var(--cyan); font-weight: 800; }
+    .flow .box strong { display: block; color: #e7f3ff; }
+    .flow .box span { color: var(--muted); font-size: 11px; }
+    .canvas3 { display: grid; grid-template-columns: repeat(3, minmax(60px, 1fr)); gap: 7px; max-width: 620px; margin: 15px auto; }
+    .canvas3 > div { min-height: 67px; display: grid; place-items: center; padding: 8px; border: 1px solid #41627d; border-radius: 8px; background: #102339; text-align: center; font-size: 12px; }
+    .canvas3 .empty { border-style: dashed; background: transparent; color: #738499; }
+    details { margin: 9px 0; border: 1px solid var(--line); border-radius: 9px; background: rgba(5,11,18,.2); }
+    summary { cursor: pointer; padding: 11px 14px; color: #dbe8f6; font-weight: 700; }
+    details > div { padding: 0 15px 13px; }
+    .menu-tree, .menu-tree ul { list-style: none; }
+    .menu-tree { padding-left: 0; }
+    .menu-tree ul { padding-left: 20px; border-left: 1px solid #33485c; }
+    .menu-tree li { margin: 5px 0; }
+    .menu-tree .branch { color: var(--cyan); font-weight: 700; }
+    .phase { margin: 16px 0; padding: 18px; border: 1px solid var(--line); border-radius: 11px; background: rgba(5,11,18,.24); }
+    .phase-head { display: flex; gap: 12px; align-items: flex-start; }
+    .phase-num { flex: 0 0 38px; height: 38px; display: grid; place-items: center; border: 1px solid #48718e; border-radius: 50%; color: var(--cyan); font-weight: 800; }
+    .phase h3 { margin: 3px 0 5px; }
+    .gate { margin-top: 10px; padding: 10px 12px; border-radius: 7px; background: #102019; color: #cfe9d6; font-size: 13px; }
+    .question { margin: 10px 0; padding: 14px 16px; border: 1px solid #554a31; border-radius: 9px; background: rgba(45,36,17,.35); }
+    .question h4 { margin: 0 0 5px; color: var(--amber); }
+    .question p { margin: 4px 0; }
+    .qid { display: inline-block; min-width: 34px; color: #ffe2a5; font-weight: 800; }
+    .footer { color: var(--muted); text-align: center; font-size: 12px; padding: 25px; }
+    .nowrap { white-space: nowrap; }
+    @media (max-width: 950px) {
+      .grid4, .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .wrap { width: min(100% - 22px, 1420px); }
+      header.hero { padding-top: 34px; }
+      section.card { padding: 18px; }
+      .grid2, .grid3, .grid4 { grid-template-columns: 1fr; }
+      .flow .arrow { transform: rotate(90deg); width: 100%; text-align: center; }
+      nav.toc .wrap { flex-wrap: nowrap; overflow-x: auto; }
+      nav.toc a { white-space: nowrap; }
+    }
+    @media print {
+      :root { color-scheme: light; }
+      body { background: white; color: #111; font-size: 10pt; }
+      .wrap { width: 100%; }
+      nav.toc { display: none; }
+      header.hero { padding: 10px 0; }
+      section.card, .mini, .phase, .question, details { box-shadow: none; background: white; border-color: #aaa; break-inside: avoid; }
+      h1, h2, h3, h4, summary, .menu-tree .branch { color: #111; }
+      .subtitle, .muted, .small, .footer { color: #444; }
+      pre, code, th { background: #f2f2f2; color: #111; }
+      .table-wrap { overflow: visible; }
+      table { min-width: 0; }
+      a { color: #064b85; }
+      details > div { display: block; }
+    }
+  </style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">Architecture discussion draft · no firmware or web-app code changed</div>
+    <h1>MultiKey: one uniform system for standalone, partial, and fully synchronized keyboards</h1>
+    <p class="subtitle">Current-system overview, a clean settings/protocol redesign, distributed LED synchronization, storage implications, open product decisions, and a staged implementation and test plan.</p>
+    <div class="badges">
+      <span class="tag existing">Existing: inspected from source</span>
+      <span class="tag request">Requested behavior</span>
+      <span class="tag recommend">Recommended design</span>
+      <span class="tag decision">Decision needed</span>
+      <span class="tag risk">Feasibility / capacity risk</span>
+    </div>
+  </div>
+</header>
+<nav class="toc" aria-label="Document sections">
+  <div class="wrap">
+    <a href="#summary">Recommendation</a>
+    <a href="#current">Current system</a>
+    <a href="#model">Uniform model</a>
+    <a href="#ownership">Settings &amp; ownership</a>
+    <a href="#geometry">Geometry</a>
+    <a href="#protocol">Protocol</a>
+    <a href="#led-sync">LED sync</a>
+    <a href="#storage">Storage</a>
+    <a href="#webapp">Web app &amp; menu</a>
+    <a href="#backlog">Small changes</a>
+    <a href="#roadmap">Roadmap</a>
+    <a href="#decisions">Questions</a>
+  </div>
+</nav>
+<main class="wrap">
+
+<section class="card" id="summary">
+  <h2>1. Recommendation in one page</h2>
+  <p class="big"><strong>Do not build three separate keyboard systems.</strong> Build one group model in which standalone, partial, and full modes are different policies applied to the same nodes, profiles, protocol, editors, and renderer.</p>
+  <div class="grid2">
+    <div class="mini">
+      <h3>The core abstraction</h3>
+      <ul>
+        <li>A <strong>node</strong> is a physical keyboard with a stable identity and its own persistent <em>home configuration</em>.</li>
+        <li>An <strong>input domain</strong> owns keymaps and layer state for one or more nodes.</li>
+        <li>A <strong>lighting domain</strong> shares an LED scene and animation events across a set of nodes.</li>
+        <li>A <strong>host route</strong> decides where HID output goes; a <strong>config route</strong> decides how the PC reaches a node. These are independent choices.</li>
+        <li>A <strong>group session</strong> temporarily resolves settings from home and group sources. It does not overwrite a member's home configuration.</li>
+      </ul>
+    </div>
+    <div class="mini">
+      <h3>How the modes become uniform</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Mode</th><th>Input domains</th><th>Lighting</th><th>Editor</th></tr></thead>
+          <tbody>
+            <tr><td>Standalone</td><td>One local domain</td><td>Local</td><td>One keyboard</td></tr>
+            <tr><td>Partial</td><td>One independent domain per node</td><td>Shared where follow flags are enabled</td><td>Named per-keyboard tabs</td></tr>
+            <tr><td>Full</td><td>One shared domain for every member</td><td>Shared</td><td>One arranged 3×3 board view</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted">The mode selects a topology and policy template. It should not be an <code>if (mode)</code> branch duplicated through storage, protocol, HID, LED, and UI code.</p>
+    </div>
+  </div>
+  <div class="callout good">
+    <strong>Recommended LED approach:</strong> your instinct to avoid streaming frames is correct. Synchronize a versioned scene description, palette contents, layout, clock epoch, and compact keypress events. Every keyboard renders locally on the same virtual canvas and crops the result to its own 35 LEDs. Do not make the master calculate and transmit 100 RGB frames per second.
+  </div>
+  <div class="callout warn">
+    <strong>Two feasibility gates come before a large rewrite:</strong>
+    <ol>
+      <li>The current firmware supports only <strong>six nodes</strong> (master + five slaves), while 3×3 requires <strong>nine</strong>. Nine simultaneous BLE links, possibly alongside a BLE HID host connection, must be proven on the ESP32-C3/NimBLE target.</li>
+      <li>The current 167-byte multi-keyboard slot contains no keymaps. A naive nine-node copy of today's keymap data is about <strong>17,892 bytes per group snapshot</strong>, before slot redundancy and metadata. Available NVS and the required slot count must be measured.</li>
+    </ol>
+  </div>
+  <h3>Recommended defaults for discussion</h3>
+  <div class="grid3">
+    <div class="mini"><strong>Never destroy local configuration</strong><br><span class="muted">Full and partial synchronization use a RAM overlay. Disconnect restores the local home profile.</span></div>
+    <div class="mini"><strong>Stable key identity</strong><br><span class="muted">Address a key as <code>nodeId + localKeyIndex</code>. Moving a board changes coordinates, not its key assignments.</span></div>
+    <div class="mini"><strong>Explicit pairing, automatic reconnect</strong><br><span class="muted">Do not connect to any device merely because its name starts with <code>MK-S</code>.</span></div>
+    <div class="mini"><strong>One authority per input domain</strong><br><span class="muted">Partial domains are authoritative locally; the full domain is authoritative on the master.</span></div>
+    <div class="mini"><strong>Clean logical schema</strong><br><span class="muted">Use a new versioned protocol/storage model. Backward compatibility and import can be a separate final work item.</span></div>
+    <div class="mini"><strong>No automatic master failover initially</strong><br><span class="muted">A fixed coordinator and deterministic disconnect behavior are much easier to reason about and test.</span></div>
+  </div>
+</section>
+
+<section class="card" id="current">
+  <h2>2. Current system — what actually exists</h2>
+  <p><span class="tag existing">Existing</span> This section describes the repository, not the desired end state. Primary references are <a href="MultiKey_ESP32C3_USB_CDC_MATRIX_POLARITY/MENU_MARKMAP.md"><code>MENU_MARKMAP.md</code></a>, <a href="MultiKey_ESP32C3_USB_CDC_MATRIX_POLARITY/SERIAL_PROTOCOL.md"><code>SERIAL_PROTOCOL.md</code></a>, <code>Settings.h</code>, <code>KeymapStore.cpp</code>, <code>LinkBle.cpp</code>, and the web configurator.</p>
+
+  <h3>2.1 Runtime architecture</h3>
+  <div class="flow" aria-label="Current firmware data flow">
+    <div class="box"><strong>MatrixScanner</strong><span>1 kHz sampling, debounce</span></div><div class="arrow">→</div>
+    <div class="box"><strong>MultiKey</strong><span>actions, latched keys, layers</span></div><div class="arrow">→</div>
+    <div class="box"><strong>HidKeyboard</strong><span>BLE 6KRO / NKRO reports</span></div>
+  </div>
+  <div class="flow">
+    <div class="box"><strong>USB CDC / BLE COM</strong><span>line-oriented protocol v2</span></div><div class="arrow">→</div>
+    <div class="box"><strong>SerialCli</strong><span>commands and events</span></div><div class="arrow">→</div>
+    <div class="box"><strong>One web-app model</strong><span>one port, one keyboard state</span></div>
+  </div>
+  <div class="flow">
+    <div class="box"><strong>LinkBle</strong><span>star link, resolved slave HID events</span></div><div class="arrow">→</div>
+    <div class="box"><strong>Master HID merge</strong><span>up to five slave states</span></div>
+  </div>
+  <div class="flow">
+    <div class="box"><strong>LedController</strong><span>35-key local framebuffer</span></div><div class="arrow">→</div>
+    <div class="box"><strong>LedOutput</strong><span>SPI + DMA, temporal dithering</span></div><div class="arrow">→</div>
+    <div class="box"><strong>WS2812 keys</strong><span>50/100 processed fps</span></div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Area</th><th>Current implementation</th><th>Architectural implication</th></tr></thead>
+      <tbody>
+        <tr><td>Physical geometry</td><td>35 keys, presented as 7 wide × 5 tall; internal index uses <code>index = row * 5 + col</code>.</td><td>The picture coordinate system and internal matrix naming must be defined explicitly before adding global coordinates.</td></tr>
+        <tr><td>Input</td><td>Each node resolves its own actions and layer keys; actions are latched on press for correct release behavior.</td><td>This is a useful behavior to preserve semantically, but not a requirement to preserve the code.</td></tr>
+        <tr><td>Multikey input</td><td>Slaves forward resolved HID press/release events; the master merges them with local keys into one host report.</td><td>There is no separate full-sync keymap/layer authority and no partial-vs-full policy.</td></tr>
+        <tr><td>LED</td><td>Local key indices, local <code>millis()</code>, local random choices, and local base/keypress/layer/menu planes.</td><td>Continuous group animation needs global coordinates, a common epoch, and deterministic event seeds.</td></tr>
+        <tr><td>Configurator</td><td>Web Serial, one queued <code>SerialClient</code>, one device model, one keymap editor. Multikey UI exposes ID/layout fields and slot buttons.</td><td>Named node tabs, group transactions, per-target routing, and the combined editor are not currently implemented.</td></tr>
+        <tr><td>USB/BT mode</td><td><code>usbMode</code> and <code>btMode</code> are exposed in menu/CLI. USB HID needs an OTG/TinyUSB build; the inspected sources do not implement a runtime USB HID switch.</td><td>A menu value alone is not a transport implementation. USB re-enumeration and HID+CDC behavior need an explicit design.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>2.2 Current settings and persistence map</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Current object</th><th>Contents</th><th>Persistence / approximate payload</th><th>Coupling or scope issue</th></tr></thead>
+      <tbody>
+        <tr><td><code>KeymapData</code> v3</td><td>8×35 actions, layer names/count, base layer, hold time, per-layer LED, 16 gradient palettes.</td><td>Two CRC/generation NVS slots; approximately 1,988 B by current field sizes.</td><td>Input, layer appearance, and palette library are bundled together.</td></tr>
+        <tr><td><code>LedGlobalSettings</code></td><td>Enable/brightness/effect, base color, keypress and sleep FX, mix, backlight, layer flash, 35 custom colors.</td><td>Own CRC blob; 135 B.</td><td>Aesthetic settings, per-key colors, and some behavior settings share one fixed struct.</td></tr>
+        <tr><td><code>LedOutputSettings</code></td><td>50/100 fps, dithering, clock, jitter.</td><td>Own blob; 8 B.</td><td>Correctly local/hardware-oriented; should remain distinct from a synchronized look.</td></tr>
+        <tr><td><code>GlobalSettings</code></td><td>Rollover, USB/BT, multikey ID/options, language, OLED sleep, nav keys, boot menu.</td><td>Own blob; 24 B.</td><td>Device behavior, link role, and web-app view preferences are mixed.</td></tr>
+        <tr><td>Separate small blobs</td><td>OLED 4 B, keypress color 8 B, UI/picker 16 B, swatches 928 B.</td><td>Independent CRC records.</td><td>Good separation mechanically, but no common ownership/source metadata.</td></tr>
+        <tr><td><code>PresetBlob</code></td><td>Current global LED + device globals.</td><td>159 B per slot; six compile-time slots.</td><td>Not a full keyboard profile: excludes keymaps and several other settings.</td></tr>
+        <tr><td><code>MultikeySlotBlob</code></td><td>8-byte name + <code>PresetBlob</code>.</td><td>167 B per slot.</td><td>Despite its name, it is not a multi-keyboard keymap or topology snapshot.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">Sizes above describe the current packed settings and calculated keymap fields, not a proposed serialization. Actual partition free space was not available from source inspection and must be measured on the target.</p>
+
+  <h3>2.3 Current OLED menu map</h3>
+  <p>The following condenses the supplied markmap. It is a map of today's UI, not the proposed menu.</p>
+  <div class="grid2">
+    <details open>
+      <summary>KEY CFG</summary>
+      <div>
+        <ul class="menu-tree">
+          <li><span class="branch">LAYERS</span>: 1–8 layers, base selection, key grid, rename, add/remove last.</li>
+          <li><span class="branch">EDIT KEYS</span>: active-layer 7×5 grid.
+            <ul><li>HID usage + modifiers</li><li>Layer key: momentary / switch / modal</li><li>Transparent / disabled</li></ul>
+          </li>
+          <li>HOLD threshold; EN/RU labels.</li>
+          <li><span class="branch">PRESETS</span>: six slots containing global LED + device settings, not keymaps.</li>
+        </ul>
+      </div>
+    </details>
+    <details open>
+      <summary>LED CFG</summary>
+      <div>
+        <ul class="menu-tree">
+          <li><span class="branch">GENERAL</span>: enable, brightness, OFF/STATIC/RAINBOW/BREATHE/CUSTOM, FX speed, backlight color/minimum, sleep FX/timeout, mix, rate, dithering, clock/jitter.</li>
+          <li><span class="branch">PER-LAYER</span>: brightness, follow/effect, follow/color.</li>
+          <li><span class="branch">PER-KEY</span>: custom color grid.</li>
+          <li><span class="branch">LAYER CHANGE</span>: enable, next/previous colors, fade.</li>
+          <li><span class="branch">KEYPRESS FX</span>: 14 animations, speed, color source, fixed color, cycle step.</li>
+          <li><span class="branch">GRADIENT PALETTES</span>: 16 palettes, 2–8 stops.</li>
+        </ul>
+      </div>
+    </details>
+    <details open>
+      <summary>HID &amp; CONNECT</summary>
+      <div>
+        <ul class="menu-tree">
+          <li>USB HID/CFG; BT HID/COM; BT power; 6KRO/NKRO.</li>
+          <li><span class="branch">MULTIKEY</span>: enabled, keyboard ID 0–5, save slave config, push config, push to slot 1.</li>
+        </ul>
+        <p class="small muted">ID 0 means master. Advertising uses <code>MK-S&lt;id&gt;</code> for slaves, and the master scans for that prefix.</p>
+      </div>
+    </details>
+    <details open>
+      <summary>SCREEN, GAMES, and shared UI</summary>
+      <div>
+        <ul class="menu-tree">
+          <li><span class="branch">SCREEN</span>: sleep, brightness, five navigation-key bindings, boot menu/time, corner hold, nav LED brightness, picker LED effects.</li>
+          <li><span class="branch">GAMES</span>: Snake, Lights Out, Simon, Pong, Reaction, Whack-a-Mole.</li>
+          <li>Colour picker: fixed swatches, gradients, generated hues, blending.</li>
+          <li>Value editor, confirm dialog, yellow hint/toast bar, icon splash and slide transitions.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+
+  <h3>2.4 Gap between the prototype and the requested product</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Topic</th><th>Current prototype</th><th>Requested direction</th></tr></thead>
+      <tbody>
+        <tr><td>Capacity</td><td>Master + five slaves.</td><td>Up to nine nodes in a 3×3 arrangement.</td></tr>
+        <tr><td>Identity</td><td>User-assigned numeric ID also determines role and advertising name.</td><td>Stable physical identity, editable user name, runtime role, and position as separate properties.</td></tr>
+        <tr><td>Partial mode</td><td>No distinct mode; connected slave HID is merged into the master.</td><td>Independent keymaps/layers, named configuration tabs, optional unified LED appearance, explicit host-routing policy.</td></tr>
+        <tr><td>Full mode</td><td>No shared group keymap or synchronized layer engine.</td><td>Master-owned shared input domain, all keys edited together, one layer state.</td></tr>
+        <tr><td>Configuration push</td><td>Raw global + LED structs are chunked to slaves; received values are applied and saved.</td><td>Scoped, revisioned runtime overlay; local home settings remain intact and recover on disconnect.</td></tr>
+        <tr><td>PC configuration</td><td>Web app talks to the directly attached keyboard. No routed multi-node transaction API.</td><td>One group connection with targetable node/domain requests and correlated replies.</td></tr>
+        <tr><td>Group slots</td><td>167 B of globals; no topology or node keymaps.</td><td>Atomic full-group documents including arrangement, shared layers, and every member's full-mode keymap.</td></tr>
+        <tr><td>LED continuity</td><td>Local coordinates/time/random state; no group scene or FX events.</td><td>3×3 virtual canvas, shared parameters, distributed deterministic rendering.</td></tr>
+        <tr><td>Web views</td><td>Numeric layout mode and “show all” setting, but no named tabs or combined 3×3 editor.</td><td>Partial named tabs and full unified grid generated from the same group document.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="model">
+  <h2>3. Proposed uniform system model</h2>
+  <p><span class="tag recommend">Recommended</span> Redesign around <strong>domains and routes</strong>, not around “master firmware” and “slave firmware.” Every node runs the same logical components; a session determines where each authority resides.</p>
+
+  <div class="grid3">
+    <div class="mini"><h3>Node</h3><p>A physical keyboard: stable <code>nodeId</code>, user name, capabilities, geometry, local home profile, and link preferences. Node ID never means “master” or “position 4.”</p></div>
+    <div class="mini"><h3>Input domain</h3><p>Owns layer definitions, hold behavior, per-node keymaps, and runtime layer state. It has one authority node and one or more member nodes.</p></div>
+    <div class="mini"><h3>Lighting domain</h3><p>Owns a shared scene, layout epoch, and canonical animation-event stream. Members render locally. Independent local lighting is simply a one-node lighting domain.</p></div>
+    <div class="mini"><h3>Host route</h3><p>Routes resolved HID to a local USB/BLE adapter or to the group's host-output node. It is not implicitly tied to keymap ownership.</p></div>
+    <div class="mini"><h3>Config route</h3><p>Routes versioned requests from the PC to a target node or group document. It works the same for keymaps, LED settings, status, and names.</p></div>
+    <div class="mini"><h3>Group session</h3><p>Ephemeral connection state: coordinator, member health, session epoch, active group revision, clock offset, and effective-config overlays.</p></div>
+  </div>
+
+  <h3>3.1 Conceptual document, not a final wire format</h3>
+  <pre><code>NodeHome {
+  identity:   { nodeId, userName, hardwareGeometry, capabilities }
+  input:      InputDomain                 // standalone keymaps and layers
+  lighting:   LightingScene               // standalone appearance
+  device:     DevicePreferences           // OLED, USB/BT, output pipeline, nav
+  link:       LinkPreferences             // allowed groups, reconnect behavior
+}
+
+GroupProfile {
+  schemaVersion, groupId, revision, name
+  nodes:     [{ nodeId, nameSnapshot, cellX, cellY, orientation }]
+  inputs:    [{ inputId, authorityNodeId, memberNodeIds,
+                layerDefinitions, holdMs, mapsByNode }]
+  lighting:  [{ lightingId, authorityNodeId, memberNodeIds,
+                scene, memberFollowPolicies }]
+  hostRoutes:[{ inputId, outputNodeId }]
+}
+
+GroupSession {
+  groupId, sessionEpoch, coordinatorNodeId,
+  connectedNodes, activeRevision, clockOffsets
+}</code></pre>
+  <p class="small muted">A name snapshot can make an exported group readable, but loading a group must not rename physical devices. Runtime active/base layer state belongs in the session or input runtime, not in the layout coordinate record.</p>
+
+  <h3>3.2 The three modes are templates</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Property</th><th>Standalone</th><th>Partial / linked independent</th><th>Full / unified</th></tr></thead>
+      <tbody>
+        <tr><td>Nodes</td><td>One</td><td>1–9</td><td>1–9</td></tr>
+        <tr><td>Input domains</td><td>One, local authority</td><td>One per keyboard; each normally authoritative on that keyboard</td><td>One group domain, authoritative on the master</td></tr>
+        <tr><td>Keymaps</td><td>Home profile</td><td>Each node's own home keymaps</td><td><code>mapsByNode</code> in the master-owned group profile</td></tr>
+        <tr><td>Layer state</td><td>Local</td><td>Independent, even if layer numbers have the same names</td><td>Shared across all members</td></tr>
+        <tr><td>Lighting</td><td>Local one-node domain</td><td>Shared for selected scopes; independent elsewhere</td><td>Shared group scene and layer-driven appearance</td></tr>
+        <tr><td>HID</td><td>Direct local host</td><td>Direct per-device or merged through master; make this explicit</td><td>One master host device</td></tr>
+        <tr><td>PC editing</td><td>Direct</td><td>Named per-node tabs through config routing</td><td>One combined canvas editing the group document</td></tr>
+        <tr><td>Link loss</td><td>Not applicable</td><td>Local input continues; synced LED scopes fall back to home</td><td>Recommended: release group HID state and fall back to that node's home profile</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>3.3 Uniform input processing</h3>
+  <div class="grid2">
+    <div class="mini">
+      <h4>Partial: local input authority</h4>
+      <div class="flow"><div class="box"><strong>Scan</strong><span>physical key</span></div><div class="arrow">→</div><div class="box"><strong>Local input domain</strong><span>own map + layers</span></div><div class="arrow">→</div><div class="box"><strong>Host route</strong><span>local or master</span></div></div>
+      <p class="small muted">If host output is merged, send resolved HID deltas. Independent layer keys on different boards cannot interfere.</p>
+    </div>
+    <div class="mini">
+      <h4>Full: remote input authority</h4>
+      <div class="flow"><div class="box"><strong>Scan</strong><span>physical key</span></div><div class="arrow">→</div><div class="box"><strong>Master input domain</strong><span>group map + layers</span></div><div class="arrow">→</div><div class="box"><strong>Master host route</strong><span>one HID device</span></div></div>
+      <p class="small muted">A slave sends debounced <code>nodeId + keyIndex + press/release</code>. The master resolves the action and owns every layer transition.</p>
+    </div>
+  </div>
+  <p>This is still one conceptual engine: <strong>physical input is delivered to the authority of its input domain</strong>. In standalone/partial that authority is local; in full it is remote. Only the route changes.</p>
+  <div class="callout warn"><strong>Why not replicate full layer state and let every slave resolve independently?</strong> Simultaneous layer keys and presses on different boards would require distributed ordering and revision negotiation. A single full-domain authority is simpler and deterministic. The link protocol must therefore prioritize physical key events and recover held keys on disconnect.</div>
+
+  <h3>3.4 Deliberate non-goals for the first version</h3>
+  <ul class="tight">
+    <li>No automatic master election/failover; no multi-master group.</li>
+    <li>No daisy-chain routing requirement: use a star centered on the coordinator.</li>
+    <li>No per-frame RGB streaming.</li>
+    <li>No shared layer state in partial mode merely because LED settings are synchronized.</li>
+    <li>No permanent copying of group settings into a slave's home profile.</li>
+    <li>No arbitrary geometry until 3×3 positioning, orientation, and spacing semantics are settled.</li>
+  </ul>
+</section>
+
+<section class="card" id="ownership">
+  <h2>4. Settings architecture, ownership, and fallback</h2>
+  <h3>4.1 Separate four kinds of state</h3>
+  <div class="grid4">
+    <div class="mini"><strong>Identity</strong><br><span class="muted">Stable node ID, hardware capabilities, user-visible device name.</span></div>
+    <div class="mini"><strong>Persistent configuration</strong><br><span class="muted">Home input/LED/device profiles and master-owned group profiles.</span></div>
+    <div class="mini"><strong>Runtime state</strong><br><span class="muted">Pressed keys, momentary layers, active session, clock offset, animation events.</span></div>
+    <div class="mini"><strong>View preferences</strong><br><span class="muted">Selected browser tab, zoom, show/hide offline boards, editor layout.</span></div>
+  </div>
+  <p>The current <code>showAllKeyboards</code> and generic <code>multikeyLayoutMode</code> device globals should not be the foundation of the new model. Browser-only presentation belongs in browser storage; actual group arrangement belongs in the group profile.</p>
+
+  <h3>4.2 Effective configuration is resolved, not destructively applied</h3>
+  <pre><code>standalone or disconnected:
+  effectiveSetting(node, setting) = node.home[setting]
+
+connected member:
+  effectiveSetting(node, setting) =
+    groupOverlay[setting]  if setting.scope is followed and a valid group revision exists
+    node.home[setting]     otherwise</code></pre>
+  <ul>
+    <li>A synced edit writes the master-owned group document and activates a new revision; it does not silently modify the member's home value.</li>
+    <li>An unsynced edit writes the node's home profile through the same config API.</li>
+    <li>Every editable field can report <code>source = LOCAL | GROUP</code>, <code>locked = true/false</code>, and the active revision. The web app and OLED can therefore show the same linked/locked state.</li>
+    <li>On heartbeat timeout or group revocation: stop remote input, release latched/remote HID state, invalidate the overlay, and smoothly restore home LED settings.</li>
+    <li>Runtime layer changes, clock updates, and FX events never write NVS.</li>
+  </ul>
+
+  <h3>4.3 Recommended settings ownership</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Setting family</th><th>Standalone / home owner</th><th>Partial</th><th>Full</th><th>Never synced by default</th></tr></thead>
+      <tbody>
+        <tr><td>Node ID, hardware geometry/capabilities</td><td>Node</td><td>Node</td><td>Node</td><td>Always local</td></tr>
+        <tr><td>User keyboard name</td><td>Node</td><td>Node; shown in its tab</td><td>Node; shown as board label</td><td>Group load must not rename devices</td></tr>
+        <tr><td>Key actions, layer definitions, hold</td><td>Node home input</td><td>Each node independently</td><td>Master group input domain</td><td>—</td></tr>
+        <tr><td>Active/momentary layer state</td><td>Local runtime</td><td>Independent runtime</td><td>Master group runtime</td><td>Never a flash write</td></tr>
+        <tr><td>General LED look</td><td>Node home scene</td><td>Follow group or use home</td><td>Group scene</td><td>Output clock/dithering</td></tr>
+        <tr><td>Per-layer LED look</td><td>Node home scene</td><td>Independent or explicit follow policy</td><td>Group layer definitions</td><td>Do not infer layer-state sync</td></tr>
+        <tr><td>Keypress FX settings/events</td><td>Node home</td><td>Follow settings and propagate events when enabled</td><td>Group settings and events</td><td>Menu/game/nav overlays stay local</td></tr>
+        <tr><td>Backlight color/level</td><td>Node home</td><td>Independent follow flag recommended</td><td>Group or local according to policy</td><td>Hardware output limits remain local</td></tr>
+        <tr><td>OLED, menu nav, picker, games</td><td>Node</td><td>Node</td><td>Node</td><td>Always local unless explicitly requested</td></tr>
+        <tr><td>USB/BT mode, BT power</td><td>Node</td><td>Node + host-route policy</td><td>Host settings on master; link settings on members</td><td>Do not blindly copy master's role/transport config</td></tr>
+        <tr><td>6KRO/NKRO</td><td>Local host</td><td>Per host-output route</td><td>Master host</td><td>Not a per-layer property</td></tr>
+        <tr><td>Browser tab, zoom, selected key</td><td>Browser</td><td>Browser</td><td>Browser</td><td>Not firmware configuration</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>4.4 Follow policies instead of one monolithic “sync” switch</h3>
+  <p>Recommended partial-mode follow flags:</p>
+  <div class="row">
+    <span class="tag">General LED scene</span><span class="tag">Per-layer LED scene</span><span class="tag">Keypress FX settings + events</span><span class="tag">Backlight</span><span class="tag">Merged host HID</span>
+  </div>
+  <p>Each followed family gets a linked icon and read-only treatment while a valid master scene is active. When disconnected, the icon disappears and the home value becomes editable. Full mode follows all input and aesthetic lighting families, but still leaves hardware/UI identity local.</p>
+  <div class="callout warn"><strong>Important ambiguity:</strong> “sync per-layer LED settings” in partial mode can mean “copy settings for layer index N” or “use the same named/semantic layer.” It should not mean “synchronize layer changes.” A mapping rule must be chosen; see Q7.</div>
+</section>
+
+<section class="card" id="geometry">
+  <h2>5. Geometry and key addressing</h2>
+  <div class="grid2">
+    <div>
+      <h3>Stable keys, movable boards</h3>
+      <p>Use a permanent <code>KeyRef = { nodeId, localKeyIndex }</code>. Never use a global 21×15 array index as the stored identity of a key. The large matrix is a <strong>view/projection</strong>, not the storage model.</p>
+      <pre><code>pictureX = localKeyIndex / 5   // 0..6
+pictureY = localKeyIndex % 5   // 0..4
+
+globalX = cellX * 7 + transformedPictureX
+globalY = cellY * 5 + transformedPictureY</code></pre>
+      <ul>
+        <li><code>cellX</code> and <code>cellY</code> are 0–2, unique among members.</li>
+        <li>Empty cells are allowed and produce no keys.</li>
+        <li>Moving or swapping boards changes only geometry; keymaps remain attached to node IDs.</li>
+        <li>All animation evaluators receive global coordinates and clip against their own local rectangle.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>3×3 group layout</h3>
+      <div class="canvas3" aria-label="Example three by three keyboard layout">
+        <div>Left<br><span class="muted">cell 0,0</span></div>
+        <div>Center<br><span class="muted">cell 1,0</span></div>
+        <div>Right<br><span class="muted">cell 2,0</span></div>
+        <div class="empty">empty</div>
+        <div>Numpad<br><span class="muted">cell 1,1</span></div>
+        <div class="empty">empty</div>
+        <div class="empty">empty</div>
+        <div>Macro pad<br><span class="muted">cell 1,2</span></div>
+        <div class="empty">empty</div>
+      </div>
+      <p class="small muted">Maximum logical canvas: 21×15 key positions. The editor can drag/swap named boards; the firmware receives only validated unique cell assignments.</p>
+    </div>
+  </div>
+  <h3>Geometry decisions that affect every animation</h3>
+  <ul>
+    <li><strong>Palette bounds:</strong> recommended default is interpolation across the occupied bounding box, not all 3×3 cells, so adding an empty position does not unexpectedly stretch colors.</li>
+    <li><strong>Distance:</strong> initially use key-center units on a regular grid. Physical board gaps require a separate spacing parameter if visual waves must match real distance.</li>
+    <li><strong>Orientation:</strong> if boards can rotate, add 0/90/180/270-degree transforms before implementing global shapes. Otherwise explicitly constrain version 1 to one orientation.</li>
+    <li><strong>Canvas epoch:</strong> every position/orientation change increments layout revision. Scene activation and FX events refer to that revision so late packets cannot animate an old arrangement.</li>
+  </ul>
+</section>
+
+<section class="card" id="protocol">
+  <h2>6. Protocol redesign — one semantics, multiple transports</h2>
+  <p><span class="tag recommend">Recommended</span> Design a new logical protocol rather than extending raw packed C structs and numeric slave IDs. USB CDC can retain a human-readable text representation; BLE links can use compact binary messages. Both represent the same requests, events, revisions, and errors.</p>
+
+  <h3>6.1 Common message semantics</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Message family</th><th>Purpose</th><th>Reliability / priority</th></tr></thead>
+      <tbody>
+        <tr><td><code>HELLO / CAPABILITIES</code></td><td>Stable node ID, user name, geometry, firmware, config schema, renderer version, supported features.</td><td>Reliable control; required before join.</td></tr>
+        <tr><td><code>JOIN / LEAVE / MEMBERS</code></td><td>Explicit pairing, group membership, role, cell assignment, session epoch.</td><td>Reliable, acknowledged.</td></tr>
+        <tr><td><code>CONFIG_GET / SET</code></td><td>Read/write a target document or field with revision and source metadata.</td><td>Transactional, low priority compared with HID.</td></tr>
+        <tr><td><code>TRANSFER_* / COMMIT</code></td><td>Chunk large profiles with transfer ID, offset, total size, hash/CRC, read-back, and atomic activation.</td><td>Acknowledged, resumable or cleanly cancellable.</td></tr>
+        <tr><td><code>PHYSICAL_KEY</code></td><td>Full mode: debounced press/release from a member to the input-domain authority.</td><td>Highest link priority; sequenced; disconnect cleanup.</td></tr>
+        <tr><td><code>RESOLVED_HID</code></td><td>Partial merged-host route: local input authority sends resolved HID changes.</td><td>Highest link priority; coalesce only when semantically safe.</td></tr>
+        <tr><td><code>LAYER_STATE</code></td><td>Full-domain authority publishes active/base layer and revision for display/LED behavior.</td><td>Ordered state event; not a flash write.</td></tr>
+        <tr><td><code>SCENE_ACTIVATE</code></td><td>LED scene/layout revision and future activation time; palette content or content hash.</td><td>Reliable control with scheduled activation.</td></tr>
+        <tr><td><code>FX_EVENT</code></td><td>Canonical keypress/animation event with global origin, time, seed, and event ID.</td><td>Low latency, deduplicated; no retransmission after visual expiry.</td></tr>
+        <tr><td><code>CLOCK / HEARTBEAT</code></td><td>Clock offset, session liveness, active revisions, member health.</td><td>Small, infrequent, monotonic-time based.</td></tr>
+        <tr><td><code>ACK / ERROR</code></td><td>Correlated transaction result, incompatible version, stale revision, storage full, timeout.</td><td>Every request has a bounded lifetime.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>6.2 Envelope and serialization rules</h3>
+  <ul>
+    <li>Explicit protocol/schema versions, message type, flags, compact source/destination session IDs, transaction ID, and payload length.</li>
+    <li>Group/session identifiers distinguish old packets after reconnect. A session epoch prevents a delayed key release or config chunk from affecting a new session.</li>
+    <li>Bulk transfers additionally need transfer ID, offset, total length, and an end-to-end content checksum. BLE's own link CRC does not replace document integrity validation.</li>
+    <li>Serialize documented field widths and byte order. Do not send compiler-dependent in-memory structs.</li>
+    <li>Validate every enum, count, layer target, key index, position, string, and payload length before allocation or activation.</li>
+    <li>Unknown capabilities should produce a clear degraded/local mode, never an attempt to interpret incompatible animation data.</li>
+  </ul>
+
+  <h3>6.3 PC tunneling without raw CDC byte forwarding</h3>
+  <p>The web app should address a logical target (<code>group</code> or <code>nodeId</code>) and send a request with a transaction ID. The coordinator forwards that request to the correct node and returns correlated replies. Do not tunnel an unstructured second CDC byte stream that depends on one global “pending command.”</p>
+  <pre><code>PC Web Serial
+   │  target = group or stable node ID; transaction = T
+   ▼
+Coordinator / config router
+   ├── local request ───────────────► local config service
+   └── remote request ── BLE ───────► target config service
+                                      │
+   ◄──────────── tagged reply/events ─┘
+   ▼
+Web-app request router: independent queues per target, one UI group session</code></pre>
+
+  <h3>6.4 Radio scheduling and safety</h3>
+  <ul>
+    <li>Prioritize key press/release above configuration and telemetry; throttle bulk transfers during typing.</li>
+    <li>Do not use blocking delays between BLE chunks in the main keyboard loop. Use queued transfers with timeouts and a bounded number of in-flight messages.</li>
+    <li>Scan actively during pairing and at a low duty cycle for known-node recovery, not continuously while all nodes are connected.</li>
+    <li>Track held physical and resolved keys by source node. On timeout/disconnect, synthesize whatever release/state reset is needed to prevent stuck host keys.</li>
+    <li>Pairing should require a local menu or web-app confirmation window and remember an allowed group/node list. Friendly names are labels, not authentication.</li>
+  </ul>
+</section>
+
+<section class="card" id="led-sync">
+  <h2>7. Distributed LED rendering</h2>
+  <p><span class="tag recommend">Recommended</span> The master coordinates; it does not render everyone else's pixels. All nodes evaluate the same pure animation model on a common virtual canvas.</p>
+
+  <h3>7.1 What crosses Bluetooth</h3>
+  <div class="grid3">
+    <div class="mini"><h3>Scene descriptor</h3><p>Renderer version, scene/layout revision, activation time, canvas bounds, base effect and moving-mask parameters, color mode, backlight, per-layer and keypress settings.</p></div>
+    <div class="mini"><h3>Shared resources</h3><p>Actual palette stops or a content hash plus a fetch when missing. Palette index alone is insufficient because two nodes can have different palette contents.</p></div>
+    <div class="mini"><h3>Events and clock</h3><p>Small heartbeat/time samples and canonical keypress events: event ID, source key/global origin, start time, scene revision, and deterministic random seed.</p></div>
+  </div>
+  <p><strong>What does not cross Bluetooth:</strong> a stream of every LED's RGB value on every processed frame.</p>
+
+  <h3>7.2 Scene activation and animation events</h3>
+  <ol>
+    <li>Members negotiate a compatible renderer/schema version during join.</li>
+    <li>The lighting authority sends a scene revision with <code>applyAt = masterTime + measuredLead</code>. Members acknowledge readiness; activation occurs on the common epoch.</li>
+    <li>Each node maintains a monotonic offset from master time. Heartbeats correct drift without resetting an animation abruptly.</li>
+    <li>A key press becomes one canonical FX event. Every node computes the shape from global coordinates, the common start time, and the supplied seed; off-board pixels are discarded.</li>
+    <li>Duplicate event IDs are ignored. Events arriving after their visible lifetime are dropped rather than replayed late.</li>
+    <li>A layout or scene revision mismatch triggers a resync/fallback state, not a shape drawn with stale coordinates.</li>
+  </ol>
+  <div class="callout warn"><strong>Feel versus perfect alignment:</strong> scheduling every effect slightly in the future improves cross-board alignment but delays local feedback. An alternative is an immediate local pulse plus a scheduled traveling group effect. Choose and measure this; see Q9.</div>
+
+  <h3>7.3 Determinism requirements</h3>
+  <ul>
+    <li>One canonical picture-coordinate transform and layout revision on every node.</li>
+    <li>One documented elapsed-time/speed calculation with wrap-safe monotonic time.</li>
+    <li>Seeded random streams for firework, sparkle, random hue, and similar effects; never independent unseeded <code>random()</code> calls for a shared event.</li>
+    <li>Shared quantized palette interpolation and hue direction/offset rules. Fixed-point arithmetic is preferable where it removes platform ambiguity.</li>
+    <li>Local menu/game/nav/BLE indicators remain local overlay planes and are not part of the synchronized scene.</li>
+    <li>Per-key animation protection, if approved, is evaluated locally after global effects unless the intended semantics say otherwise.</li>
+  </ul>
+
+  <h3>7.4 Why this saves bandwidth</h3>
+  <p>One RGB frame for one current board is <code>35 × 3 = 105 bytes</code>. At 100 fps that is 10,500 payload bytes/s per board; nine boards would be 94,500 payload bytes/s before BLE overhead. Scene descriptors are sent only on changes, and an FX event is a small packet per keypress. Actual throughput and latency still require hardware measurement, especially with the BLE HID host sharing the radio.</p>
+
+  <h3>7.5 New standalone LED model should precede synchronized LED mode</h3>
+  <p>Your proposed “moving value masks” are a good common renderer foundation: a base color field/palette is modulated by animated scalar masks, then keypress/layer/local overlays are mixed. Define that model, HSV direction/offset/saturation/value parameters, and follow/override behavior on one keyboard first. Otherwise the group scene schema will immediately need a second redesign.</p>
+</section>
+
+<section class="card" id="storage">
+  <h2>8. Storage and group preset slots</h2>
+  <h3>8.1 Separate home profiles from group profiles</h3>
+  <div class="grid2">
+    <div class="mini"><h3>On every node</h3><ul><li>Identity and allowed-group/link preferences.</li><li>Standalone home input domain.</li><li>Home lighting scene and per-layer/per-key settings.</li><li>Local device/output/UI preferences.</li></ul></div>
+    <div class="mini"><h3>On the group master</h3><ul><li>Group manifest: schema, ID, revision, members, positions, policies.</li><li>Full-mode shared input domain and <code>mapsByNode</code>.</li><li>Shared lighting scene/resources.</li><li>Group slot metadata and atomic commit state.</li></ul></div>
+  </div>
+  <p>Partial-mode home keymaps remain authoritative on their nodes. The master may cache them for display, but a cache must not silently become a second source of truth. Full-mode keymaps belong to the master-owned group profile.</p>
+
+  <h3>8.2 Current-size reality check</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Calculation using current structures</th><th>Approximate bytes</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>Actions only: <code>8 layers × 35 keys × 5 B</code></td><td>1,400 per node</td><td>Before layer names, per-layer LED, palettes, identity, or slot metadata.</td></tr>
+        <tr><td>Actions only for nine nodes</td><td>12,600</td><td>Minimum raw full-group action payload at current capacity.</td></tr>
+        <tr><td>Current complete <code>KeymapData</code> for nine nodes</td><td>17,892</td><td>A naive full snapshot; common group data could be stored once instead.</td></tr>
+        <tr><td>Six naive nine-node snapshots</td><td>107,352</td><td>Before redundant commit copies, wear leveling, manifests, and other settings.</td></tr>
+        <tr><td>Current <code>MultikeySlotBlob</code></td><td>167 per slot</td><td>Only name + global LED/device settings; not comparable to a real group keymap slot.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout danger"><strong>Do not assume all six current slots can remain six full-group slots.</strong> Measure the actual NVS partition and free space. Decide whether firmware must hold six full groups, fewer groups, or whether large group libraries belong primarily in browser/export storage.</div>
+
+  <h3>8.3 Recommended versioned, atomic layout</h3>
+  <ul>
+    <li><strong>Manifest:</strong> slot, schema version, group ID, human-readable name, revision, member/capability requirements, chunk references, total content checksum, commit state.</li>
+    <li><strong>Chunks:</strong> logical input-domain/node/layer and lighting documents with explicit lengths. Store shared layer metadata/palettes once where semantics allow.</li>
+    <li><strong>Commit record:</strong> a new generation becomes visible only after every chunk and checksum is verified. Power loss leaves the previous committed generation usable.</li>
+    <li><strong>Read-back:</strong> saving includes read-back verification; loading validates node IDs, duplicate cells, layer targets, capabilities, and all counts before activation.</li>
+    <li><strong>Activation:</strong> configuration commit and runtime activation are separate steps. Members apply a revision in RAM; full members do not persist it over home settings.</li>
+    <li><strong>Export:</strong> browser JSON is a complete portable group backup with schema versions and capability requirements, not a dump of raw NVS structs.</li>
+  </ul>
+  <p class="muted">Because backward compatibility is not a design priority, existing v2 protocol/v3 keymap import can be handled as a deliberate migration tool after the new model works. It need not distort the new schema.</p>
+</section>
+
+<section class="card" id="webapp">
+  <h2>9. Web configurator and on-device menu</h2>
+  <h3>9.1 One editor model, two projections</h3>
+  <div class="grid2">
+    <div class="mini">
+      <h3>Partial: named keyboard tabs</h3>
+      <ul>
+        <li>Tabs display user names such as <strong>Left</strong>, <strong>Right</strong>, <strong>Numpad</strong>, not merely keyb1/keyb2 or numeric slave IDs.</li>
+        <li>Each tab edits that node's home input domain and unsynced settings.</li>
+        <li>A layout panel places boards in the 3×3 canvas.</li>
+        <li>A shared LED panel edits the group scene. Followed fields on member tabs show a linked badge, source, and read-only state.</li>
+        <li>Offline/fallback nodes are visibly marked; cached data is never presented as confirmed live state.</li>
+      </ul>
+    </div>
+    <div class="mini">
+      <h3>Full: one big keyboard</h3>
+      <ul>
+        <li>One shared layer tab set and one canvas containing every member's 7×5 keys at its assigned 3×3 cell.</li>
+        <li>The same key editor edits a stable <code>KeyRef</code>; there is no separate full-mode action type.</li>
+        <li>Dragging boards changes coordinates only, so mappings move visually with their physical board.</li>
+        <li>Group slot save/load, validation, member compatibility, and missing-node status are explicit.</li>
+        <li>The app backs up the entire group document before commit and verifies read-back.</li>
+      </ul>
+    </div>
+  </div>
+  <h3>9.2 Suggested application structure</h3>
+  <pre><code>GroupClient
+  ├── Transport (Web Serial initially)
+  ├── RequestRouter (transaction IDs, per-target queues, events)
+  ├── GroupModel (nodes, layout, domains, revisions, health)
+  ├── NodeSession[] (home profiles and effective source metadata)
+  ├── Editors
+  │     ├── KeymapEditor (same component for a node or a group projection)
+  │     ├── LayoutEditor
+  │     ├── LightingEditor (palette/HSV/RGB and follow/source state)
+  │     └── GroupSlots / Backup / Restore
+  └── BrowserPreferences (selected tab, zoom, view options; IndexedDB/local storage)</code></pre>
+
+  <h3>9.3 Proposed OLED multikey menu, after redesign</h3>
+  <ul class="menu-tree">
+    <li><span class="branch">HID &amp; CONNECT → MULTIKEY</span>
+      <ul>
+        <li>MODE: STANDALONE / PARTIAL / FULL</li>
+        <li>GROUP: PAIR/JOIN · LEAVE · STATUS · remembered group</li>
+        <li>POSITION: 3×3 cell chooser; conflict indication</li>
+        <li>PARTIAL FOLLOW: GENERAL LED · PER-LAYER LED · KEYPRESS FX · BACKLIGHT</li>
+        <li>HOST OUTPUT: LOCAL / MASTER, if both options are approved</li>
+        <li>GROUP SLOTS on master: named save/load with validation</li>
+      </ul>
+    </li>
+    <li>Linked fields elsewhere in KEY CFG / LED CFG show a link/source marker and reject local edits while group-owned.</li>
+    <li>Remove the conceptual need for KEYBOARD ID, PUSH CONFIG NOW, and SAVE SLAVE CFG. Membership routes discovery; revisions propagate changes; ownership determines where a save belongs.</li>
+  </ul>
+  <p class="small muted">The OLED need not reproduce the full nine-board editor. It can manage membership, position, sync policy, status, and slot selection; the web app is the full group keymap editor.</p>
+</section>
+
+<section class="card" id="backlog">
+  <h2>10. Smaller requested changes — preserved and structured</h2>
+  <p><span class="tag request">Requested</span> These are intentionally separated from the group architecture. “Small” describes scope relative to multikey; some still require transport or renderer work.</p>
+
+  <h3>10.1 Display, identity, and connections</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Request</th><th>Better-specified behavior / dependency</th><th>Suggested track</th></tr></thead>
+      <tbody>
+        <tr><td>Fix display hints: slide, do not switch</td><td>Queue hint/toast content through the existing transition state; outgoing and incoming text must not replace each other mid-frame.</td><td>Independent UI polish</td></tr>
+        <tr><td>Game of Life screensaver</td><td>Low-rate OLED simulation, bounded framebuffer/CPU, key wakes without leaking that key to HID, interacts deterministically with OLED sleep.</td><td>Independent display feature</td></tr>
+        <tr><td>Display keyboard behavior</td><td>Status view shows user keyboard name, local/group profile or keymap, active/base layer, last/current key, and link/fallback state.</td><td>After identity + effective-source model</td></tr>
+        <tr><td>BT keyboard and keyboard name editor</td><td>Separate friendly node name from BLE advertised/host name rules. Changing the BLE name may require BLE restart and host re-pairing; show the consequence.</td><td>After stable identity model</td></tr>
+        <tr><td>Implement USB HID / USB CDC according to menu setting</td><td>Define actual USB configuration, implement TinyUSB behavior, release keys before re-enumeration, and preserve a recovery/config path. HID-only versus HID+CDC is Q13.</td><td>Independent hardware/transport work</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>10.2 LED renderer and settings</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Area</th><th>Requested changes, normalized</th><th>Architecture note</th></tr></thead>
+      <tbody>
+        <tr><td>Base animations</td><td>Retain STATIC; add ROLL, BOUNCE, WAVE, OCEAN, FIRE. Treat animations as moving value masks.</td><td>Define pure global-coordinate/time evaluators before group sync.</td></tr>
+        <tr><td>Per-key color</td><td>Per-key colors plus “animation protection.”</td><td>Protection semantics need clarification in Q14: protect the stored color, the visible pixel, or both?</td></tr>
+        <tr><td>Color source</td><td>Color mode: palette / special / backlight sync.</td><td>A scene references actual shared palette content, not just a local palette number.</td></tr>
+        <tr><td>Movement</td><td>Moving mode/shifter, speed, direction.</td><td>Common deterministic mask transform; speed/time quantization must be identical on every renderer.</td></tr>
+        <tr><td>Palette</td><td>Choose with preview.</td><td>Use the same palette model in standalone, web app, and group scene.</td></tr>
+        <tr><td>Hue</td><td>Hue direction offset: off or 0–360; hue offset; hue speed offset.</td><td>Specify whether offsets are spatial, temporal, or per-node; global effects should not acquire accidental per-node offsets.</td></tr>
+        <tr><td>Saturation and value</td><td>Equivalent direction/offset/speed controls to hue.</td><td>Keep ranges, wrapping/clamping, and interpolation semantics explicit.</td></tr>
+        <tr><td>Keypress FX</td><td>Move keypress FX to GENERAL.</td><td>Settings and event propagation need separate follow policy in partial mode.</td></tr>
+        <tr><td>Breathe</td><td>Make breathe animation use the background color.</td><td>Part of base color field + value mask, not a special unrelated color path.</td></tr>
+        <tr><td>Sleep FX</td><td>Rename sleep FX; add sleep FX brightness.</td><td>Decide whether sleep is local device behavior or a group scene state; recommended local initially.</td></tr>
+        <tr><td>Per-layer brightness</td><td>Signed −127…0…+127 adjustment; does not affect backlight.</td><td>Apply at a documented pipeline stage, with clamping, before local output scaling.</td></tr>
+        <tr><td>Per-layer base FX</td><td>FOLLOW general or override all base-FX settings.</td><td>Replace isolated effect/color overrides with an explicit whole-scene follow/override policy.</td></tr>
+        <tr><td>Per-layer keypress FX</td><td>FOLLOW general or override all keypress-FX settings.</td><td>Group FX events must identify which effective scene/revision they use.</td></tr>
+        <tr><td>Per-layer backlight</td><td>FOLLOW general or override color.</td><td>Layer brightness does not alter backlight; follow policy remains separate.</td></tr>
+        <tr><td>Color editing</td><td>Edit palette, HSV, or RGB and translate the current color losslessly/predictably between representations.</td><td>Define canonical stored color and rounding; RGB↔HSV conversion must not drift while switching tabs.</td></tr>
+        <tr><td>Menu layout</td><td>Add separator before LED clock/output options.</td><td>Also label these LOCAL OUTPUT settings so they are not mistaken for synchronized look parameters.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout good"><strong>Recommended ordering:</strong> implement the new standalone LED scene/mask schema and editor before distributed scene synchronization. OLED hint animation, Game of Life, and menu separators can proceed independently. Names should follow the stable identity work; USB HID/CDC needs its own hardware validation.</div>
+</section>
+
+<section class="card" id="roadmap">
+  <h2>11. Step-by-step implementation and verification plan</h2>
+  <p>Each stage has an exit gate. Do not start the next stage by assuming a hardware or recovery behavior that the previous stage did not demonstrate.</p>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">0</div><div><h3>Decide semantics and prove hardware limits</h3><span class="tag risk">Blocking feasibility gate</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Resolve Q1–Q12 sufficiently to freeze the first-version contract.</li><li>Prototype nine-node NimBLE central/peripheral operation, including the intended BLE HID host combination.</li><li>Measure connection memory, CPU, key-event latency/loss, reconnect behavior, and actual NVS capacity.</li><li>Define acceptable latency/alignment budgets and maximum supported group size from evidence.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>Nine distinct nodes join, remain connected, and recover after power cycles.</li><li>Simultaneous typing on every node with no stuck keys.</li><li>BLE host + inter-node links coexist if that mode is required.</li><li>One representative full-group document fits the chosen slot/commit design.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> a written supported-node/transport limit and measured storage budget. If nine links are not reliable, revise the product limit or transport before rewriting everything around 3×3.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">1</div><div><h3>Introduce the clean standalone model</h3><span class="tag recommend">Foundation</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Define node identity, home profile, input domain, lighting scene, device preferences, and stable <code>KeyRef</code>.</li><li>Implement effective-config resolution with a one-node local domain.</li><li>Define the new serialized schema and common request/event semantics.</li><li>Implement the new standalone LED mask/scene parameter model and RGB/HSV/palette semantics.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>Standalone HID, transparent fall-through, momentary/switch/modal layers, hold and latched releases behave correctly.</li><li>Per-key, per-layer, backlight, palettes, and all new effects use the documented pipeline.</li><li>Color-mode switching is stable; save/reload round-trips validate schema and checksums.</li><li>No BLE group code is needed to use a standalone keyboard.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> one keyboard works entirely through the new model, with no parallel “old standalone” and “new group” configuration paths.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">2</div><div><h3>Build membership, routing, and reliable transfers</h3><span class="tag recommend">Two nodes first, then scale</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Explicit pairing, stable identity, group/session epochs, capabilities, heartbeat, and reconnect.</li><li>Config request router, per-target transactions, versioned binary BLE framing, CDC representation, ACK/error handling.</li><li>Chunked read/write with commit/cancel, timeout, and low-priority radio scheduling.</li><li>Web app discovers nodes and shows named tabs/read-only live state.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>Duplicate friendly names do not confuse routing; unapproved nodes cannot join.</li><li>Interleaved requests to two nodes receive the correct replies.</li><li>Lost/delayed/duplicate chunks cannot commit a partial document.</li><li>Reconnect rejects previous-session packets; configuration traffic does not stall matrix scanning.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> reliable group discovery and configuration routing with no dependency on numeric position or advertising-name parsing.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">3</div><div><h3>Implement partial mode and independent named editing</h3><span class="tag request">Independent input domains</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>One local input authority per node; independent layers and home keymaps.</li><li>Implement the chosen host route: merged resolved HID and/or direct local HID.</li><li>Named tabs edit through the group config route; layout editor assigns unique 3×3 cells.</li><li>Link loss keeps local input running and cleans remote HID state.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>Two boards use different actions and different active layers at the same time without interference.</li><li>Layer keys on one partial board never switch another board.</li><li>Simultaneous merged 6KRO/NKRO reports, modifiers, and releases are correct.</li><li>Unplug/timeout/master loss produces no stuck host keys; local home maps remain editable and intact.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> partial keyboards are genuinely independent in mapping/layer behavior, with only explicitly selected host/config services shared.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">4</div><div><h3>Add distributed scene synchronization and linked fields</h3><span class="tag recommend">Parameters + events, never frames</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Common clock epoch, scheduled scene revisions, shared palette resources, deterministic PRNG and global-coordinate renderer.</li><li>Canonical keypress events, event deduplication, and cross-board layer flashes only where semantics allow.</li><li>Follow flags for general/per-layer/keypress/backlight; source badges and linked/read-only controls.</li><li>Home-scene fallback on heartbeat loss; local output and menu/game overlays remain local.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>A known test pattern at a known epoch produces identical expected pixels at corresponding global coordinates.</li><li>Roll/wave/ring/keypress effects cross board boundaries with correct direction, palette interpolation, clipping, and seed.</li><li>Disconnect/reconnect restores home, then the current group scene, without stale events.</li><li>Measure BLE bytes/s, clock drift, visual alignment, and radio impact during typing and bulk configuration.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> continuous animation across at least two, then the supported maximum, nodes with no RGB-frame stream and correct local fallback.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">5</div><div><h3>Implement full mode with one shared input authority</h3><span class="tag request">Master-owned temporary overlay</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Master stores/loads the shared group input domain; members route physical key events to it.</li><li>One layer state and one HID report builder; shared layer-state events drive full-group LED/display state.</li><li>Combined 3×3 web editor uses the same key editor and stable node/key addressing.</li><li>Full group overlay never overwrites member home profiles; disconnect policy follows Q2.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>A layer key on any member affects the entire group; transparent resolution and releases remain correct.</li><li>Simultaneous cross-node momentary layer keys have deterministic ordering.</li><li>Moving a board changes position but not key assignments.</li><li>Full session edits do not change standalone maps; master/member loss releases all affected HID state.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> the group behaves as one keyboard in full mode and every member returns to the approved standalone behavior after the session ends.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">6</div><div><h3>Add atomic full-group preset slots and backup/restore</h3><span class="tag recommend">Master storage</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Manifest/chunk/commit storage, group names/revisions, capability validation, and available-space reporting.</li><li>Web slot manager plus complete portable JSON export/import.</li><li>Defined missing-member behavior and no silent device substitution.</li><li>Optional old-config importer only after the new format is stable.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>Power loss at every save/commit stage leaves either old or new complete generation.</li><li>Corrupt chunk, bad checksum, stale revision, duplicate node/cell, incompatible renderer, and storage-full cases fail safely.</li><li>Export/import reproduces the full shared map, layout, layers, and lighting without renaming physical devices.</li><li>Repeated saves respect wear and capacity limits; runtime events never increase flash writes.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> a group slot is a real, complete, recoverable group document rather than a globals-only preset with a multikey label.</div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><div class="phase-num">7</div><div><h3>Hardening, independent features, and release verification</h3><span class="tag recommend">Hardware-in-the-loop required</span></div></div>
+    <div class="grid2">
+      <div><h4>Work</h4><ul><li>Nine-node soak tests, reconnect storms, radio saturation, clock drift, memory/stack monitoring, and long animation sessions.</li><li>Complete name editor, OLED status pages, sliding hints, Game of Life, and USB mode implementation.</li><li>Extend the existing protocol unit tests and browser mock/scenario tests to virtual groups; retain real-device tests for BLE, HID, USB, and NVS.</li><li>Document exact mode/fallback/ownership behavior and supported limits.</li></ul></div>
+      <div><h4>Tests</h4><ul><li>Rapid typing during config sync produces no dropped/stuck keys or matrix/OLED timing regressions.</li><li>Repeated full↔partial↔standalone transitions preserve home and group documents.</li><li>USB/BLE re-enumeration and name changes recover predictably.</li><li>All supported group sizes pass the same deterministic test suite; unsupported combinations explain why.</li></ul></div>
+    </div>
+    <div class="gate"><strong>Exit gate:</strong> standard automated tests plus real multi-device end-to-end scenarios pass on the release build, with measured limits documented.</div>
+  </div>
+</section>
+
+<section class="card" id="decisions">
+  <h2>12. Questions that need answers</h2>
+  <p>Each question includes a recommended default so implementation can proceed without inventing hidden behavior. The most consequential answers are Q1–Q5, Q7, Q9, and Q11.</p>
+
+  <div class="question"><h4><span class="qid">Q1</span> In partial mode, what should the PC see?</h4><p>Independent USB/BLE keyboard devices, one merged master keyboard, or a selectable host-output policy?</p><p><strong>Recommendation:</strong> make host routing explicit. Implement merged-through-master first if one-cable/tunneled operation is the main goal; retain local authority for every keymap and layer. Add direct per-device host output only if it is a real requirement.</p></div>
+
+  <div class="question"><h4><span class="qid">Q2</span> What should a full-sync member do when the master disappears?</h4><p>Stop HID, keep a cached group map, or return to its standalone home profile?</p><p><strong>Recommendation:</strong> release all group HID state, show LINK LOST/FALLBACK, and return to the home profile. Do not keep resolving against an unsynchronized cached full layer state.</p></div>
+
+  <div class="question"><h4><span class="qid">Q3</span> Is nine a hard requirement at launch, including BLE host coexistence?</h4><p>Will the master also use BLE HID toward the PC, or will PC connection normally be USB?</p><p><strong>Recommendation:</strong> design data/UI for nine, but set the release maximum only after Phase 0 hardware measurements. USB host output on the master reduces one difficult radio combination.</p></div>
+
+  <div class="question"><h4><span class="qid">Q4</span> Is the master always a designated physical keyboard?</h4><p>Is automatic master failover actually needed?</p><p><strong>Recommendation:</strong> fixed user-selected master, explicit pairing, automatic reconnect, no automatic failover in version 1.</p></div>
+
+  <div class="question"><h4><span class="qid">Q5</span> What geometry is required beyond 3×3 cells?</h4><p>Must boards rotate? Should real gaps affect wave speed/radius? Should palettes stretch over occupied bounds or all nine cells?</p><p><strong>Recommendation:</strong> one orientation and uniform key pitch initially; occupied bounding-box interpolation; holes allowed. Add orientation/spacing before renderer lock-in if physically necessary.</p></div>
+
+  <div class="question"><h4><span class="qid">Q6</span> Can a full group activate with missing members?</h4><p>Should it refuse, or show empty/offline regions and continue?</p><p><strong>Recommendation:</strong> allow activation with explicit offline/missing warnings and never substitute a different node ID. Offer a strict option only if needed.</p></div>
+
+  <div class="question"><h4><span class="qid">Q7</span> What does per-layer LED sync mean in partial mode?</h4><p>Match layer indices, layer names, or an explicit user mapping? It cannot imply shared layer changes without violating independent input behavior.</p><p><strong>Recommendation:</strong> explicit mapping by layer ID/name where possible; otherwise index with a clear warning. Keep layer state independent.</p></div>
+
+  <div class="question"><h4><span class="qid">Q8</span> Exactly which settings does “general LED sync” include?</h4><p>Global enable/brightness, palettes, sleep, backlight, layer flash, keypress settings, and keypress events need not share one switch.</p><p><strong>Recommendation:</strong> general look + separate follow flags for per-layer, keypress settings/events, and backlight. Keep sleep, output clock/dithering, OLED, and menu/game/nav overlays local by default.</p></div>
+
+  <div class="question"><h4><span class="qid">Q9</span> Which matters more for keypress FX: immediate local feedback or exact cross-board timing?</h4><p>What added latency and inter-board alignment error are acceptable?</p><p><strong>Recommendation:</strong> use scheduled canonical events with a measured small lead. If typing feels delayed, add an immediate local source-key pulse while the traveling component remains synchronized.</p></div>
+
+  <div class="question"><h4><span class="qid">Q10</span> Are friendly keyboard name and BLE/host device name separate?</h4><p>What length/characters are required, and is host re-pairing acceptable after a BLE name change?</p><p><strong>Recommendation:</strong> friendly name is the primary editable identity shown in tabs/OLED; derive a valid advertised name with a short stable suffix and warn before restart/re-pairing.</p></div>
+
+  <div class="question"><h4><span class="qid">Q11</span> How many complete group keymap slots must reside on the master?</h4><p>Is six mandatory, or are a smaller number of firmware slots plus unlimited browser exports acceptable?</p><p><strong>Recommendation:</strong> decide after measuring NVS. Prefer fewer reliable atomic slots over promising six that do not fit; use browser JSON for a large library.</p></div>
+
+  <div class="question"><h4><span class="qid">Q12</span> Is a clean protocol/storage break acceptable, and what old data must be imported?</h4><p>Only existing standalone keymaps, or also LED settings, palettes, backups, and old globals-only presets?</p><p><strong>Recommendation:</strong> clean new schema; add a standalone v2/v3 importer at the end for data users actually need. Do not preserve old multikey semantics merely for compatibility.</p></div>
+
+  <div class="question"><h4><span class="qid">Q13</span> Must USB configuration remain available while USB HID is active?</h4><p>HID-only, CDC-only, or a composite HID+CDC mode determine both usability and recovery.</p><p><strong>Recommendation:</strong> composite HID+CDC if the target supports it reliably, with an explicit safe re-enumeration sequence. Otherwise provide a documented way back to CFG mode.</p></div>
+
+  <div class="question"><h4><span class="qid">Q14</span> What does per-key “animation protection” mean?</h4><p>Prevent animations from changing the stored custom color, keep the visible key at its custom color, or exempt it only from base animations while allowing keypress FX?</p><p><strong>Recommendation:</strong> define a visible-pixel protection mask with explicit overlay exceptions; stored colors should already be immutable during rendering.</p></div>
+
+  <div class="question"><h4><span class="qid">Q15</span> Should group configuration be editable while some/all nodes are offline?</h4><p>This affects whether the master is the only full-group source of truth and how cached partial profiles are presented.</p><p><strong>Recommendation:</strong> full group documents can be edited offline on the master/exported file; partial home keymaps require their owner online unless an explicit synchronization workflow is added later.</p></div>
+</section>
+
+<section class="card" id="sources">
+  <h2>13. Source basis and glossary</h2>
+  <div class="grid2">
+    <div>
+      <h3>Inspected project references</h3>
+      <ul class="small">
+        <li><code>MultiKey_ESP32C3_USB_CDC_MATRIX_POLARITY/MENU_MARKMAP.md</code> — current OLED menu.</li>
+        <li><code>Settings.h:88-313</code> — current settings/preset structures.</li>
+        <li><code>KeymapStore.h:8-21</code> and <code>KeymapStore.cpp</code> — keymap and NVS records.</li>
+        <li><code>src/multikey/LinkBle.cpp</code> — current discovery, HID forwarding, and config chunks.</li>
+        <li><code>Keyboard.cpp:477-552</code> — local action/layer processing.</li>
+        <li><code>HidKeyboard.cpp:170-252</code> — local report and slave merge.</li>
+        <li><code>LedController.cpp</code> — local animation time, coordinates, random seeds, and mixing.</li>
+        <li><code>SERIAL_PROTOCOL.md</code> — protocol v2 behavior and documented scope.</li>
+        <li><code>ESP32keyCfg/js/app.js</code>, <code>globals.js</code>, <code>protocol.js</code>, and <code>index.html</code> — current single-device web model and multikey controls.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Glossary</h3>
+      <dl class="small">
+        <dt><strong>Home profile</strong></dt><dd class="muted">A node's persistent standalone configuration, retained through all temporary group sessions.</dd>
+        <dt><strong>Authority</strong></dt><dd class="muted">The one node allowed to mutate/resolve a particular input or lighting domain.</dd>
+        <dt><strong>Effective configuration</strong></dt><dd class="muted">The local/group resolution currently used at runtime, including each setting's source.</dd>
+        <dt><strong>Revision</strong></dt><dd class="muted">A monotonically ordered configuration generation used to reject stale edits and packets.</dd>
+        <dt><strong>Session epoch</strong></dt><dd class="muted">A connection-generation identifier that isolates current traffic from delayed packets from an earlier connection.</dd>
+        <dt><strong>Virtual canvas</strong></dt><dd class="muted">The global key-coordinate space used to evaluate continuous animations; not the storage layout.</dd>
+      </dl>
+    </div>
+  </div>
+  <div class="callout"><strong>Status:</strong> this is an architecture and implementation-planning artifact. It does not claim that the proposed group protocol, nine-node support, distributed renderer, full keymap slots, or USB runtime switching have been implemented or hardware-tested.</div>
+</section>
+
+</main>
+<footer class="footer">MultiKey system redesign · standalone, partial, and full as policies on one uniform model</footer>
+</body>
+</html>

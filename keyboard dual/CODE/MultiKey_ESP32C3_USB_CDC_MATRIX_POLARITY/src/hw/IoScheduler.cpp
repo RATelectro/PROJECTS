@@ -42,11 +42,9 @@ void IRAM_ATTR i2cIsr(void *ctx) {
     static_cast<IoScheduler *>(ctx)->onI2cInterrupt();
 }
 
-} // namespace
+} /* namespace */
 
-// ---------------------------------------------------------------------------
-// Setup
-// ---------------------------------------------------------------------------
+/* Setup */
 
 void IoScheduler::configurePins() {
     const uint8_t sda = Config::OLED_PIN_SDA;
@@ -62,14 +60,14 @@ void IoScheduler::configurePins() {
     }
     for (uint8_t col = 0; col < Config::COLS; ++col) _colPin[col] = Config::COL_PINS[col];
 
-    // Plain rows: push-pull outputs, inactive (low).
+    /* Plain rows: push-pull outputs, inactive (low). */
     GPIO.out_w1tc.val = static_cast<uint32_t>(pushPullRows);
     gpio_config_t rows = {};
     rows.pin_bit_mask = pushPullRows;
     rows.mode = GPIO_MODE_OUTPUT;
     gpio_config(&rows);
 
-    // Columns: inputs with pull-downs.
+    /* Columns: inputs with pull-downs. */
     uint64_t colMask = 0;
     for (uint8_t col = 0; col < Config::COLS; ++col) colMask |= 1ULL << _colPin[col];
     gpio_config_t cols = {};
@@ -78,16 +76,20 @@ void IoScheduler::configurePins() {
     cols.pull_down_en = GPIO_PULLDOWN_ENABLE;
     gpio_config(&cols);
 
-    // OLED pins (rows 3/4): open-drain with input enabled (the I2C controller
-    // reads ACKs and SCL back through the pad). Released = high = bus idle.
+    /*
+     * OLED pins (rows 3/4): open-drain with input enabled (the I2C controller
+     * reads ACKs and SCL back through the pad). Released = high = bus idle.
+     */
     GPIO.out_w1ts.val = _sdaMask | _sclMask;
     gpio_config_t oled = {};
     oled.pin_bit_mask = (1ULL << sda) | (1ULL << scl);
     oled.mode = GPIO_MODE_INPUT_OUTPUT_OD;
     gpio_config(&oled);
 
-    // Capture the GPIO-matrix words for both owners so the handover in the
-    // timer ISR is a handful of plain register writes.
+    /*
+     * Capture the GPIO-matrix words for both owners so the handover in the
+     * timer ISR is a handful of plain register writes.
+     */
     esp_rom_gpio_connect_out_signal(sda, SIG_GPIO_OUT_IDX, false, false);
     esp_rom_gpio_connect_out_signal(scl, SIG_GPIO_OUT_IDX, false, false);
     _sdaGpioOut = GPIO.func_out_sel_cfg[sda].val;
@@ -126,25 +128,31 @@ bool IoScheduler::configureI2c() {
     i2c_hal_clk_config_t clk = {};
     i2c_ll_master_cal_bus_clk(XTAL_HZ, Config::OLED_I2C_HZ, &clk);
     i2c_ll_master_set_bus_timing(HW, &clk);
-    // The calculated timeout is ~10 SCL periods; a transaction paused on an
-    // END command (SCL held low while the FIFO refill interrupt is pending)
-    // would trip it whenever that ISR is delayed. Real hangs are caught by
-    // the slot logic (abort after a whole slot), so allow 2 ms here.
+    /*
+     * The calculated timeout is ~10 SCL periods; a transaction paused on an
+     * END command (SCL held low while the FIFO refill interrupt is pending)
+     * would trip it whenever that ISR is delayed. Real hangs are caught by
+     * the slot logic (abort after a whole slot), so allow 2 ms here.
+     */
     i2c_ll_set_tout(HW, static_cast<int>(i2c_ll_calculate_timeout_us_to_reg_val(XTAL_HZ, 2000)));
     i2c_ll_master_set_filter(HW, 7);
     i2c_ll_update(HW);
 
     i2c_ll_disable_intr_mask(HW, I2C_LL_INTR_MASK);
     i2c_ll_clear_intr_mask(HW, I2C_LL_INTR_MASK);
-    // Same priority level as the timer interrupt: the two ISRs never nest,
-    // so they can share the job state without locks.
+    /*
+     * Same priority level as the timer interrupt: the two ISRs never nest,
+     * so they can share the job state without locks.
+     */
     if (esp_intr_alloc(ETS_I2C_EXT0_INTR_SOURCE, ESP_INTR_FLAG_LEVEL1, i2cIsr, this, &_i2cIntr) != ESP_OK) {
         return false;
     }
     i2c_ll_master_enable_tx_it(HW);
 
-    // Nominal byte time (8 data bits + ACK). Refined from real transfers in
-    // onI2cInterrupt(), which also captures pull-up rise time and ISR latency.
+    /*
+     * Nominal byte time (8 data bits + ACK). Refined from real transfers in
+     * onI2cInterrupt(), which also captures pull-up rise time and ISR latency.
+     */
     _byteNs = static_cast<uint32_t>(9000000000ULL / Config::OLED_I2C_HZ);
     return true;
 }
@@ -179,17 +187,17 @@ bool IoScheduler::begin() {
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// Pin handover
-// ---------------------------------------------------------------------------
+/* Pin handover */
 
 void IRAM_ATTR IoScheduler::pinsToGpio() {
-    // GPIO latch = released first: the switch itself makes no edge (the idle
-    // bus is high, and so is the latch).
+    /*
+     * GPIO latch = released first: the switch itself makes no edge (the idle
+     * bus is high, and so is the latch).
+     */
     GPIO.out_w1ts.val = _sdaMask | _sclMask;
     GPIO.func_out_sel_cfg[Config::OLED_PIN_SCL].val = _sclGpioOut;
     GPIO.func_out_sel_cfg[Config::OLED_PIN_SDA].val = _sdaGpioOut;
-    // The controller must not see the scan toggling as bus traffic.
+    /* The controller must not see the scan toggling as bus traffic. */
     GPIO.func_in_sel_cfg[I2CEXT0_SCL_IN_IDX].val = _constOneIn;
     GPIO.func_in_sel_cfg[I2CEXT0_SDA_IN_IDX].val = _constOneIn;
     _pinsAreI2c = false;
@@ -203,8 +211,10 @@ void IRAM_ATTR IoScheduler::pinsToI2c() {
     _pinsAreI2c = true;
 }
 
-// Pins in GPIO mode, both released. Flush a slave left mid-byte (unplug,
-// reset, aborted transfer): 9 SCL clocks, then a clean STOP.
+/*
+ * Pins in GPIO mode, both released. Flush a slave left mid-byte (unplug,
+ * reset, aborted transfer): 9 SCL clocks, then a clean STOP.
+ */
 void IRAM_ATTR IoScheduler::busRecoverGpio() {
     GPIO.out_w1ts.val = _sdaMask;
     for (uint8_t i = 0; i < 9; ++i) {
@@ -223,9 +233,7 @@ void IRAM_ATTR IoScheduler::busRecoverGpio() {
     esp_rom_delay_us(2);
 }
 
-// ---------------------------------------------------------------------------
-// Timer ISR: slot start, row stepping, handback
-// ---------------------------------------------------------------------------
+/* Timer ISR: slot start, row stepping, handback */
 
 void IRAM_ATTR IoScheduler::armAlarm(gptimer_handle_t timer, uint64_t target, uint64_t now) {
     if (target < now + MIN_ALARM_LEAD_US) target = now + MIN_ALARM_LEAD_US;
@@ -240,8 +248,10 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
 
     if (_phase == PHASE_SLOT_START) {
         if (_jobState == JOB_ACTIVE) {
-            // A display transaction is still on the wire: never cut it short,
-            // just start the scan a little later (the slack is ~1 ms anyway).
+            /*
+             * A display transaction is still on the wire: never cut it short,
+             * just start the scan a little later (the slack is ~1 ms anyway).
+             */
             if (now > _windowEnd + Config::SCAN_PERIOD_US) {
                 failTransaction(true); // hung for a whole slot: kill it
             } else {
@@ -262,7 +272,7 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
             busRecoverGpio();
             ++_stats.busRecoveries;
         }
-        // All rows inactive: SCL (row 4) falls before SDA (row 3).
+        /* All rows inactive: SCL (row 4) falls before SDA (row 3). */
         GPIO.out_w1tc.val = _sclMask;
         GPIO.out_w1tc.val = _sdaMask;
         for (uint8_t row = 0; row < Config::ROWS; ++row) GPIO.out_w1tc.val = _rowMask[row];
@@ -275,7 +285,7 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
         return false;
     }
 
-    // Row (_phase - 1) has settled: sample its columns.
+    /* Row (_phase - 1) has settled: sample its columns. */
     const uint8_t row = _phase - 1;
     const uint32_t in = GPIO.in.val;
     for (uint8_t col = 0; col < Config::COLS; ++col) {
@@ -283,8 +293,10 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
             _scanBits |= 1ULL << (row * Config::COLS + col);
         }
     }
-    // Deactivate before activating the next row: when row 3 (SDA) falls,
-    // row 4 (SCL) is still low, so no START can form.
+    /*
+     * Deactivate before activating the next row: when row 3 (SDA) falls,
+     * row 4 (SCL) is still low, so no START can form.
+     */
     GPIO.out_w1tc.val = _rowMask[row];
     if (_phase < Config::ROWS) {
         GPIO.out_w1ts.val = _rowMask[_phase];
@@ -293,7 +305,7 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
         return false;
     }
 
-    // Scan complete: queue the sample for the main loop.
+    /* Scan complete: queue the sample for the main loop. */
     const uint8_t head = _ringHead;
     const uint8_t nextHead = static_cast<uint8_t>((head + 1) & (RING_SIZE - 1));
     if (nextHead == _ringTail) {
@@ -305,8 +317,10 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
         _ringHead = nextHead;
     }
 
-    // Release the bus (SDA, then SCL: no START, no STOP) and wait for the
-    // pull-ups before the controller takes the pins back.
+    /*
+     * Release the bus (SDA, then SCL: no START, no STOP) and wait for the
+     * pull-ups before the controller takes the pins back.
+     */
     GPIO.out_w1ts.val = _sdaMask;
     GPIO.out_w1ts.val = _sclMask;
     const uint32_t both = _sdaMask | _sclMask;
@@ -336,9 +350,7 @@ bool IRAM_ATTR IoScheduler::onTimerAlarm(gptimer_handle_t timer) {
     return woken == pdTRUE;
 }
 
-// ---------------------------------------------------------------------------
-// I2C engine (runs inside the I2C window of each slot)
-// ---------------------------------------------------------------------------
+/* I2C engine (runs inside the I2C window of each slot) */
 
 uint8_t IRAM_ATTR IoScheduler::streamByte(uint16_t position) const {
     if (position == 0) return static_cast<uint8_t>(Config::OLED_I2C_ADDR << 1); // write
@@ -368,8 +380,10 @@ void IRAM_ATTR IoScheduler::loadFifo(bool first) {
     cmd.ack_en = 1;  // a missing ACK raises the NACK interrupt
     cmd.ack_exp = 0;
     i2c_ll_master_write_cmd_reg(HW, cmd, index++);
-    // END pauses the controller (SCL held low) until the FIFO is refilled
-    // from the END_DETECT interrupt; STOP finishes the transaction.
+    /*
+     * END pauses the controller (SCL held low) until the FIFO is refilled
+     * from the END_DETECT interrupt; STOP finishes the transaction.
+     */
     cmd.val = 0;
     cmd.op_code = _txnLoaded >= _txnTotal ? I2C_LL_CMD_STOP : I2C_LL_CMD_END;
     i2c_ll_master_write_cmd_reg(HW, cmd, index);
@@ -446,8 +460,10 @@ void IRAM_ATTR IoScheduler::onI2cInterrupt() {
         ++_stats.i2cTransactions;
         _stats.i2cBytes += _txnTotal;
 
-        // Learn the real byte time (pull-up rise time stretches SCL, FIFO
-        // refills add latency) so the slot budget stays honest.
+        /*
+         * Learn the real byte time (pull-up rise time stretches SCL, FIFO
+         * refills add latency) so the slot budget stays honest.
+         */
         const uint32_t elapsedNs = static_cast<uint32_t>(now - _txnStart) * 1000U;
         if (_txnTotal >= 16 && elapsedNs > TXN_OVERHEAD_US * 1000U) {
             const uint32_t nominal = static_cast<uint32_t>(9000000000ULL / Config::OLED_I2C_HZ);
@@ -463,9 +479,7 @@ void IRAM_ATTR IoScheduler::onI2cInterrupt() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Main-loop side
-// ---------------------------------------------------------------------------
+/* Main-loop side */
 
 bool IoScheduler::popSample(MatrixSample &out) {
     const uint8_t tail = _ringTail;
@@ -505,8 +519,10 @@ void IoScheduler::service(uint32_t nowMs) {
     }
     if (static_cast<uint32_t>(nowMs - _lastSlotSeenMs) < WATCHDOG_MS) return;
 
-    // No slot completed for WATCHDOG_MS (e.g. an alarm armed in the past
-    // after a long flash write): restart the slot grid.
+    /*
+     * No slot completed for WATCHDOG_MS (e.g. an alarm armed in the past
+     * after a long flash write): restart the slot grid.
+     */
     portENTER_CRITICAL(&g_mux);
     uint64_t now = 0;
     gptimer_get_raw_count(_timer, &now);

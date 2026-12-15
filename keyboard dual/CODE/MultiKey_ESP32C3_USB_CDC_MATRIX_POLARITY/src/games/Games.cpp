@@ -1,9 +1,11 @@
-// Game registry: every game lives in its own file in this folder (see the
-// description comment at the top of each) and is compiled in only when its
-// GAME_* switch in KeyboardConfig.h is 1. Games never send HID commands and
-// are never stored as configuration.
-//
-// Estimated flash cost of this file: <0.5 KB program space.
+/*
+ * Game registry: every game lives in its own file in this folder (see the
+ * description comment at the top of each) and is compiled in only when its
+ * GAME_* switch in KeyboardConfig.h is 1. Games never send HID commands and
+ * are never stored as configuration.
+ *
+ * Estimated flash cost of this file: <0.5 KB program space.
+ */
 
 #include "Games.h"
 

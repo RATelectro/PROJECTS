@@ -1,21 +1,21 @@
-// ============================================================================
-// LIGHTS OUT
-//
-// Classic Lights-Out puzzle on the 7x5 key matrix. Pressing a key toggles it
-// and its four orthogonal neighbours; pressing an edge nav strip toggles the
-// whole row or column. The board is scrambled from the solved state, so every
-// puzzle is guaranteed solvable. Goal: turn all lights off in as few moves
-// as possible.
-//
-// Controls:  any key press - toggle it + neighbours (Lights-Out style)
-//            UP/DOWN       - toggle top / bottom row
-//            LEFT/RIGHT    - toggle left / right column
-//            ENTER         - new scrambled board
-// LEDs:      lit cells glow cyan, dark cells are off.
-// Display:   title, move counter, SOLVED banner.
-//
-// Estimated flash cost: ~1.5 KB program space (with FastLED already linked).
-// ============================================================================
+/*
+ * LIGHTS OUT
+ *
+ * Classic Lights-Out puzzle on the 7x5 key matrix. Pressing a key toggles it
+ * and its four orthogonal neighbours; pressing an edge nav strip toggles the
+ * whole row or column. The board is scrambled from the solved state, so every
+ * puzzle is guaranteed solvable. Goal: turn all lights off in as few moves
+ * as possible.
+ *
+ * Controls:  any key press - toggle it + neighbours (Lights-Out style)
+ *            UP/DOWN       - toggle top / bottom row
+ *            LEFT/RIGHT    - toggle left / right column
+ *            ENTER         - new scrambled board
+ * LEDs:      lit cells glow cyan, dark cells are off.
+ * Display:   title, move counter, SOLVED banner.
+ *
+ * Estimated flash cost: ~1.5 KB program space (with FastLED already linked).
+ */
 
 #include "Games.h"
 #include "../../Keyboard.h"
@@ -34,7 +34,7 @@ public:
         _finished = false;
         _moves = 0;
         memset(_board, 0, sizeof(_board));
-        // Scramble from the solved state by random presses (always solvable).
+        /* Scramble from the solved state by random presses (always solvable). */
         for (uint8_t i = 0; i < 12; ++i) {
             toggle(random(0, Config::ROWS), random(0, Config::COLS));
         }
@@ -54,8 +54,10 @@ public:
         if (in.left) col = 0;
         if (in.right) col = Config::COLS - 1;
         if (in.enterHeld) { begin(*_kbd); return; }
-        // Any edge key press toggles its row/column strip; a body press
-        // toggles the 3x3 neighbourhood, Lights-Out style.
+        /*
+         * Any edge key press toggles its row/column strip; a body press
+         * toggles the 3x3 neighbourhood, Lights-Out style.
+         */
         if (row < 0 && col < 0) {
             for (uint8_t r = 1; r + 1 < Config::ROWS; ++r) {
                 for (uint8_t c = 1; c + 1 < Config::COLS; ++c) {
@@ -117,8 +119,8 @@ private:
 
 LightsOutGame lightsOutGame;
 
-} // namespace
+} /* namespace */
 
 Game *lightsOutGameInstance() { return &lightsOutGame; }
 
-#endif // GAME_LIGHTS_OUT
+#endif /* GAME_LIGHTS_OUT */

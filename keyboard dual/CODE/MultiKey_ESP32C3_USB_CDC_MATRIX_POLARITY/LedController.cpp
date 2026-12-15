@@ -3,12 +3,12 @@
 
 namespace {
 
-// Scale elapsed time by an animation speed setting (128 == 1x).
+/* Scale elapsed time by an animation speed setting (128 == 1x). */
 uint32_t scaledTime(uint32_t elapsed, uint8_t speed) {
     return static_cast<uint32_t>((static_cast<uint64_t>(elapsed) * speed) / 128);
 }
 
-// 8-bit angle (256 = full turn) of the vector (x, y); max error ~4 degrees.
+/* 8-bit angle (256 = full turn) of the vector (x, y); max error ~4 degrees. */
 uint8_t atan2u8(int32_t y, int32_t x) {
     if (x == 0 && y == 0) return 0;
     const uint32_t ax = static_cast<uint32_t>(x < 0 ? -x : x);
@@ -40,11 +40,13 @@ void fillSolid(CRGB *dst, CRGB color) {
     fill_solid(dst, Config::NUM_KEYS, color);
 }
 
-} // namespace
+} /* namespace */
 
 void LedController::begin() {
-    // FastLED is only the colour-math library here; the strip is driven by
-    // LedOutput (SPI2 + GDMA, dithered subframes).
+    /*
+     * FastLED is only the colour-math library here; the strip is driven by
+     * LedOutput (SPI2 + GDMA, dithered subframes).
+     */
     fillSolid(_leds, CRGB::Black);
     _out.begin();
     _out.publishBlocking(_leds, 0);
@@ -58,7 +60,7 @@ uint8_t LedController::matrixToLedIndex(uint8_t row, uint8_t col) {
 }
 
 void LedController::playHello() {
-    // Diagonal rainbow sweep in and out; total ~1 s.
+    /* Diagonal rainbow sweep in and out; total ~1 s. */
     constexpr uint32_t STEP_MS = 45;
     const uint8_t maxStep = Config::ROWS + Config::COLS - 2;
     for (int pass = 0; pass < 2; ++pass) {
@@ -93,7 +95,7 @@ void LedController::setEnabled(bool enabled) {
     _s.enabled = enabled ? 1 : 0;
     if (!_s.enabled) {
         memset(_animationEvents, 0, sizeof(_animationEvents));
-        // update() publishes black frames while disabled.
+        /* update() publishes black frames while disabled. */
     }
     noteSettingsChanged();
 }
@@ -123,7 +125,7 @@ void LedController::setEffectSpeed(uint8_t speed) {
 
 void LedController::setKeypressAnimation(KeypressAnimation animation) {
     _s.keypressAnimation = animation;
-    // Do not cancel effects already in flight; events use captured settings.
+    /* Do not cancel effects already in flight; events use captured settings. */
     noteSettingsChanged();
 }
 
@@ -208,8 +210,10 @@ void LedController::setBleConnected(bool connected) {
 void LedController::addAnimationEvent(uint8_t type, uint8_t keyIndex, CRGB color,
                                      uint8_t speed, uint16_t durationMs) {
     uint8_t slot = ANIMATION_EVENT_CAPACITY;
-    // Prefer a free slot. If full, recycle the oldest event so a burst cannot
-    // permanently block new input effects; the pool is intentionally bounded.
+    /*
+     * Prefer a free slot. If full, recycle the oldest event so a burst cannot
+     * permanently block new input effects; the pool is intentionally bounded.
+     */
     for (uint8_t i = 0; i < ANIMATION_EVENT_CAPACITY; ++i) {
         if (!_animationEvents[i].active) { slot = i; break; }
     }
@@ -245,9 +249,11 @@ void LedController::onKeyPressed(uint8_t keyIndex) {
     const KeypressAnimation animation = static_cast<KeypressAnimation>(_s.keypressAnimation);
     if (animation == KEYPRESS_NONE) return;
 
-    // Colour source: pulses and ripples used to always take the global
-    // colour, i.e. the STATIC base colour (dim green by default), so every
-    // ripple was the same green on a green base and overlaps showed nothing.
+    /*
+     * Colour source: pulses and ripples used to always take the global
+     * colour, i.e. the STATIC base colour (dim green by default), so every
+     * ripple was the same green on a green base and overlaps showed nothing.
+     */
     CRGB color;
     if (animation == KEYPRESS_SPARKLE) {
         color = CHSV(random(0, 256), 220, 255);
@@ -263,7 +269,7 @@ void LedController::onKeyPressed(uint8_t keyIndex) {
         }
         if (color == CRGB::Black) color = CHSV(random(0, 256), 220, 255);
     }
-    // Event type and base duration (ms at speed 128) per animation.
+    /* Event type and base duration (ms at speed 128) per animation. */
     uint8_t type = ANIM_PULSE;
     uint16_t duration = 450;
     switch (animation) {
@@ -322,12 +328,14 @@ void LedController::clear() {
 }
 
 void LedController::show() {
-    // Nothing to do: LedOutput refreshes the strip continuously and the next
-    // processed frame already includes any change.
+    /*
+     * Nothing to do: LedOutput refreshes the strip continuously and the next
+     * processed frame already includes any change.
+     */
 }
 
 CRGB LedController::mixHue(CRGB base, CRGB overlay, uint8_t index, bool randomHue) {
-    // Brightness is the max channel (not luma), so saturated blue/red stay lit.
+    /* Brightness is the max channel (not luma), so saturated blue/red stay lit. */
     const uint8_t baseV = max(base.r, max(base.g, base.b));
     const uint8_t overV = max(overlay.r, max(overlay.g, overlay.b));
     if (overV == 0) return base;
@@ -338,16 +346,18 @@ CRGB LedController::mixHue(CRGB base, CRGB overlay, uint8_t index, bool randomHu
 
     if (randomHue) {
         _hueMixed[index] = true;
-        // Strength follows the overlay brightness: fading fx glide back to base.
+        /* Strength follows the overlay brightness: fading fx glide back to base. */
         const CRGB mixed = CHSV(_randHue[index], max(a.s, b.s), value);
         return blend(base, mixed, overV);
     }
 
-    // Blend hues along the shorter arc of the colour wheel, weighted by each
-    // colour's brightness * saturation (grey/white carries no hue, so it does
-    // not pull the result). Equal colours meet halfway: red+blue = magenta,
-    // red+green = yellow, green+blue = cyan. A fading overlay slides back to
-    // the base hue.
+    /*
+     * Blend hues along the shorter arc of the colour wheel, weighted by each
+     * colour's brightness * saturation (grey/white carries no hue, so it does
+     * not pull the result). Equal colours meet halfway: red+blue = magenta,
+     * red+green = yellow, green+blue = cyan. A fading overlay slides back to
+     * the base hue.
+     */
     const uint32_t wa = static_cast<uint32_t>(baseV) * a.s;
     const uint32_t wb = static_cast<uint32_t>(overV) * b.s;
     uint8_t hue = a.h;
@@ -361,10 +371,12 @@ CRGB LedController::mixHue(CRGB base, CRGB overlay, uint8_t index, bool randomHu
 }
 
 CRGB LedController::mixInterfere(CRGB base, CRGB overlay) const {
-    // Each colour is a vector on the hue wheel: length = its saturated part,
-    // angle = hue. The vectors add like waves: equal hues reinforce, close
-    // hues give the in-between hue, opposite hues (red + cyan) cancel to the
-    // grey (unsaturated) remainder - crossing ripples leave dark seams.
+    /*
+     * Each colour is a vector on the hue wheel: length = its saturated part,
+     * angle = hue. The vectors add like waves: equal hues reinforce, close
+     * hues give the in-between hue, opposite hues (red + cyan) cancel to the
+     * grey (unsaturated) remainder - crossing ripples leave dark seams.
+     */
     const uint8_t baseV = max(base.r, max(base.g, base.b));
     const uint8_t overV = max(overlay.r, max(overlay.g, overlay.b));
     if (overV == 0) return base;
@@ -385,8 +397,10 @@ CRGB LedController::mixInterfere(CRGB base, CRGB overlay) const {
 }
 
 CRGB LedController::mixShimmer(CRGB base, CRGB overlay, uint8_t index) {
-    // Hue blend, then the overlap wobbles through neighbouring hues and
-    // sparkles slightly; the stronger the overlap, the wider the wobble.
+    /*
+     * Hue blend, then the overlap wobbles through neighbouring hues and
+     * sparkles slightly; the stronger the overlap, the wider the wobble.
+     */
     const uint8_t baseV = max(base.r, max(base.g, base.b));
     const uint8_t overV = max(overlay.r, max(overlay.g, overlay.b));
     if (overV == 0) return base;
@@ -499,8 +513,10 @@ void LedController::computeBase(CRGB *dst, uint32_t nowMs) {
 }
 
 void LedController::computeSleep(CRGB *dst, uint32_t nowMs) {
-    // Energy saving: while asleep with no BLE link, pulse only key 0 blue
-    // instead of animating the whole matrix.
+    /*
+     * Energy saving: while asleep with no BLE link, pulse only key 0 blue
+     * instead of animating the whole matrix.
+     */
     if (_s.bleIndicators && !_bleConnected) {
         fillSolid(dst, CRGB::Black);
         const uint8_t level = 20 + (sin8(scaledTime(nowMs, 128) / 5) * 235UL) / 255UL;
@@ -534,8 +550,10 @@ void LedController::mixPixel(CRGB *dst, uint8_t index, CRGB color) {
 }
 
 void LedController::expireAnimationEvents(uint32_t nowMs) {
-    // Advance lifetimes even while LEDs are sleeping or the frame limiter skips
-    // rendering, so suppressed events cannot reappear after a later wake-up.
+    /*
+     * Advance lifetimes even while LEDs are sleeping or the frame limiter skips
+     * rendering, so suppressed events cannot reappear after a later wake-up.
+     */
     for (uint8_t e = 0; e < ANIMATION_EVENT_CAPACITY; ++e) {
         AnimationEvent &event = _animationEvents[e];
         if (!event.active) continue;
@@ -545,14 +563,16 @@ void LedController::expireAnimationEvents(uint32_t nowMs) {
 }
 
 void LedController::renderAnimationEvents(CRGB *dst, uint32_t nowMs) {
-    // Every event is mixed straight onto the frame (base effect + all older
-    // events), oldest first, with the selected algorithm - so each new pulse,
-    // ripple or layer flash mixes with exactly what is on the LEDs.
+    /*
+     * Every event is mixed straight onto the frame (base effect + all older
+     * events), oldest first, with the selected algorithm - so each new pulse,
+     * ripple or layer flash mixes with exactly what is on the LEDs.
+     */
     uint8_t order[ANIMATION_EVENT_CAPACITY];
     uint8_t count = 0;
     for (uint8_t e = 0; e < ANIMATION_EVENT_CAPACITY; ++e) {
         if (!_animationEvents[e].active) continue;
-        // Insertion sort by age (oldest = largest age first).
+        /* Insertion sort by age (oldest = largest age first). */
         const uint32_t age = nowMs - _animationEvents[e].startedAt;
         uint8_t i = count++;
         while (i > 0 && nowMs - _animationEvents[order[i - 1]].startedAt < age) {
@@ -574,8 +594,10 @@ void LedController::renderAnimationEvents(CRGB *dst, uint32_t nowMs) {
             c.nscale8_video(fade);
             mixPixel(dst, event.keyIndex, c);
         } else if (event.type == ANIM_RIPPLE) {
-            // Source-key pulse and Manhattan-distance ripple are part of the
-            // same event, so each keypress independently travels and fades.
+            /*
+             * Source-key pulse and Manhattan-distance ripple are part of the
+             * same event, so each keypress independently travels and fades.
+             */
             CRGB source = event.color;
             const uint8_t sourceFade = elapsed >= 450 ? 0 :
                 255 - static_cast<uint8_t>(elapsed * 255UL / 450UL);
@@ -607,7 +629,7 @@ void LedController::renderAnimationEvents(CRGB *dst, uint32_t nowMs) {
 
 namespace {
 
-// Physical (picture) coordinates: 7 keys wide x 5 tall.
+/* Physical (picture) coordinates: 7 keys wide x 5 tall. */
 constexpr int8_t PIC_W = Config::ROWS;
 constexpr int8_t PIC_H = Config::COLS;
 inline int8_t picX(uint8_t key) { return static_cast<int8_t>(key / Config::COLS); }
@@ -622,7 +644,7 @@ inline CRGB scaled(CRGB c, uint32_t amount) {
     return c;
 }
 
-// 0..255..0 triangle over [start, start + length).
+/* 0..255..0 triangle over [start, start + length). */
 inline uint32_t triangle(uint32_t t, uint32_t start, uint32_t length) {
     if (t < start || t >= start + length || length < 2) return 0;
     const uint32_t x = t - start;
@@ -630,17 +652,19 @@ inline uint32_t triangle(uint32_t t, uint32_t start, uint32_t length) {
     return x < half ? x * 255 / half : (length - x) * 255 / (length - half);
 }
 
-// Brightness of a point `behind` (in 1/16 key) behind a moving head with a
-// tail `tail16` long: 255 at the head, 0 at the end of the tail.
+/*
+ * Brightness of a point `behind` (in 1/16 key) behind a moving head with a
+ * tail `tail16` long: 255 at the head, 0 at the end of the tail.
+ */
 inline uint32_t tailLevel(int32_t behind, int32_t tail16) {
     if (behind < 0 || behind >= tail16) return 0;
     return static_cast<uint32_t>(255 - behind * 255 / tail16);
 }
 
-} // namespace
+} /* namespace */
 
 void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, uint32_t elapsed, uint8_t fade) {
-    // `elapsed` is speed-scaled ms; `fade` runs 255 -> 0 over the event.
+    /* `elapsed` is speed-scaled ms; `fade` runs 255 -> 0 over the event. */
     const uint8_t src = event.keyIndex;
     const int8_t sx = picX(src);
     const int8_t sy = picY(src);
@@ -648,7 +672,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
 
     switch (event.type) {
     case ANIM_CROSS:
-        // A wave runs out along the key's row and column (45 ms per key).
+        /* A wave runs out along the key's row and column (45 ms per key). */
         for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
             const int8_t dx = picX(i) - sx, dy = picY(i) - sy;
             if (dx != 0 && dy != 0) continue;
@@ -659,7 +683,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
         break;
 
     case ANIM_RING: {
-        // A round ring (Euclidean distance) grows one key per 120 ms.
+        /* A round ring (Euclidean distance) grows one key per 120 ms. */
         const int32_t radius16 = static_cast<int32_t>(elapsed * 16 / 120);
         for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
             const int32_t dx = picX(i) - sx, dy = picY(i) - sy;
@@ -672,8 +696,10 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_FIREWORK: {
-        // White-hot flash on the key, then 7 sparks around it (radius 2),
-        // each at its own time and in a hue near the event colour.
+        /*
+         * White-hot flash on the key, then 7 sparks around it (radius 2),
+         * each at its own time and in a hue near the event colour.
+         */
         if (elapsed < 150) {
             mixPixel(dst, src, scaled(blend(colour, CRGB::White, 128), 255 - elapsed * 255 / 150));
         }
@@ -696,8 +722,10 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_COMET: {
-        // Two streaks shoot left and right along the row (1 key per 70 ms,
-        // 3-key tails), the key itself flashes as they launch.
+        /*
+         * Two streaks shoot left and right along the row (1 key per 70 ms,
+         * 3-key tails), the key itself flashes as they launch.
+         */
         const int32_t head16 = static_cast<int32_t>(elapsed * 16 / 70);
         for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
             if (picY(i) != sy) continue;
@@ -709,8 +737,10 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_RAIN: {
-        // A drop falls down the key's column (1 key per 110 ms, short tail)
-        // and splashes sideways when it reaches the bottom row.
+        /*
+         * A drop falls down the key's column (1 key per 110 ms, short tail)
+         * and splashes sideways when it reaches the bottom row.
+         */
         const int32_t head16 = static_cast<int32_t>(elapsed * 16 / 110);
         for (int8_t y = sy; y < PIC_H; ++y) {
             const uint32_t level = tailLevel(head16 - (y - sy) * 16, 40);
@@ -728,7 +758,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_HEARTBEAT: {
-        // Thump-thump: a strong and a weaker beat; neighbours echo faintly.
+        /* Thump-thump: a strong and a weaker beat; neighbours echo faintly. */
         const uint32_t beat = max(triangle(elapsed, 0, 180), triangle(elapsed, 260, 200) * 170 / 255);
         if (!beat) break;
         mixPixel(dst, src, scaled(colour, beat));
@@ -741,7 +771,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_BLOOM: {
-        // A soft glow swells (250 ms) and slowly fades over the 5x5 area.
+        /* A soft glow swells (250 ms) and slowly fades over the 5x5 area. */
         const uint32_t env = elapsed < 250 ? elapsed * 255 / 250
                                            : 255 - (elapsed - 250) * 255 / (event.durationMs - 250);
         static const uint8_t WEIGHT[3] = { 255, 140, 45 };
@@ -757,7 +787,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_ORBIT: {
-        // A dot with a short tail runs once around the 8 neighbours.
+        /* A dot with a short tail runs once around the 8 neighbours. */
         static const int8_t RING8[8][2] = { {0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1} };
         const int32_t pos16 = static_cast<int32_t>(elapsed * 8 * 16 / event.durationMs);
         for (uint8_t k = 0; k < 8; ++k) {
@@ -771,7 +801,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_RAINBOW: {
-        // Ripple whose successive rings step through the hue wheel.
+        /* Ripple whose successive rings step through the hue wheel. */
         if (elapsed < 450) mixPixel(dst, src, scaled(colour, 255 - elapsed * 255 / 450));
         const uint8_t hue = rgb2hsv_approximate(colour).h;
         for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
@@ -786,7 +816,7 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
     }
 
     case ANIM_STROBE: {
-        // Four short flashes (55 ms on every 150 ms), each a little dimmer.
+        /* Four short flashes (55 ms on every 150 ms), each a little dimmer. */
         const uint32_t flash = elapsed / 150;
         if (flash < 4 && elapsed % 150 < 55) {
             mixPixel(dst, src, scaled(colour, 255 - flash * 50));
@@ -801,8 +831,10 @@ void LedController::renderKeypressShape(CRGB *dst, const AnimationEvent &event, 
 
 void LedController::computeBle(CRGB *dst, uint32_t nowMs) {
     if (!_bleConnected) {
-        // Disconnected: only the first key pulses blue (energy saving); the
-        // rest of the matrix keeps the normal animation.
+        /*
+         * Disconnected: only the first key pulses blue (energy saving); the
+         * rest of the matrix keeps the normal animation.
+         */
         fillSolid(dst, CRGB::Black);
         const uint8_t level = 20 + (sin8(scaledTime(nowMs, 128) / 5) * 235UL) / 255UL;
         CRGB c = CRGB::Blue;
@@ -820,15 +852,17 @@ void LedController::computeBle(CRGB *dst, uint32_t nowMs) {
 }
 
 void LedController::applyBacklightFloor() {
-    // Backlight = the minimum brightness of every key. Brightness is the
-    // largest channel (not luma, which made blue keys count as dark).
-    //   - keys already at or above the floor are untouched;
-    //   - a dimmer key is brought up to the floor, its own colour kept and
-    //     blended toward the backlight colour as it gets darker, so a fading
-    //     effect glides smoothly into the backlight;
-    //   - a dark key shows the backlight colour at the floor level.
-    // The level is linear (the web fader and the menu's gamma ranges already
-    // shape it); it is off while the LEDs sleep.
+    /*
+     * Backlight = the minimum brightness of every key. Brightness is the
+     * largest channel (not luma, which made blue keys count as dark).
+     *   - keys already at or above the floor are untouched;
+     *   - a dimmer key is brought up to the floor, its own colour kept and
+     *     blended toward the backlight colour as it gets darker, so a fading
+     *     effect glides smoothly into the backlight;
+     *   - a dark key shows the backlight colour at the floor level.
+     * The level is linear (the web fader and the menu's gamma ranges already
+     * shape it); it is off while the LEDs sleep.
+     */
     if (_sleeping || _s.backlightBrightness == 0) return;
     const uint8_t floorV = _s.backlightBrightness;
     CRGB tint(_s.backlightR, _s.backlightG, _s.backlightB);
@@ -865,8 +899,10 @@ void LedController::renderFrame(uint32_t nowMs) {
         applyBacklightFloor();
     }
 
-    // Overlay plane (menu UI: nav keys, colour picker palette; games) is
-    // always on top and never mixed: its colours must read exactly.
+    /*
+     * Overlay plane (menu UI: nav keys, colour picker palette; games) is
+     * always on top and never mixed: its colours must read exactly.
+     */
     for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
         if (!_overlaySet[i]) continue;
         _frame[i] = _overlay[i];
@@ -881,7 +917,7 @@ void LedController::renderFrame(uint32_t nowMs) {
     clearOverlay();
     memset(_affected, 0, sizeof(_affected));
 
-    // HUE RAND: keep the hue of LEDs that are still mixing, re-roll the rest.
+    /* HUE RAND: keep the hue of LEDs that are still mixing, re-roll the rest. */
     for (uint8_t i = 0; i < Config::NUM_KEYS; ++i) {
         if (!_hueMixed[i]) _randHue[i] = random8();
         _hueMixed[i] = false;
@@ -890,9 +926,11 @@ void LedController::renderFrame(uint32_t nowMs) {
 
 void LedController::update(uint32_t nowMs) {
     expireAnimationEvents(nowMs);
-    // Frames are rendered on demand: LedOutput asks for one per processed
-    // frame period (10 ms at 100 fps, 20 ms at 50 fps), right after it
-    // latched the previous one, so rendering is locked to the output.
+    /*
+     * Frames are rendered on demand: LedOutput asks for one per processed
+     * frame period (10 ms at 100 fps, 20 ms at 50 fps), right after it
+     * latched the previous one, so rendering is locked to the output.
+     */
     if (!_out.takeFrameRequest()) return;
     _lastFrameMs = nowMs;
     if (!_s.enabled) {

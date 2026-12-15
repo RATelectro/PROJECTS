@@ -33,25 +33,32 @@ with zero dependencies.
 
 ### LED tab (global keyboard settings)
 LEDs on/off, global brightness (0–255), base effect (OFF/STATIC/RAINBOW/BREATHE/CUSTOM),
-static/pulse color, keypress animation (OFF/PULSE/SPARKLE/RIPPLE), sleep animation
+static/pulse color, all 14 keypress animations, sleep animation
 (OFF/BREATHE/RAINBOW), sleep timeout (ms, 0 = never), BLE connect indicators, hello-sweep test.
-With firmware 2.0.0+ these settings are stored in the keyboard's flash automatically
-(~2 s after the last change, or immediately via “Save LED settings now”) and restored
-at boot; with older firmware they are runtime-only until you update.
+The Globals tab adds effect speeds, keypress colour sources, animation stacking, backlight,
+layer-change flashes, per-layer LED overrides, 100/50 fps processing, MAX/GRID DMA clocks,
+temporal dithering, gradient palettes, fixed colour palettes, and picker effects.
+With current protocol-2 firmware these settings are stored in the keyboard's flash automatically
+(~2 s after the last change, or immediately via “Save LED settings now”) and restored at boot.
 
-### Device tab
+### Device and Globals tabs
 Firmware/protocol info, BLE status, live pressed-key monitor, manual
-`SAVE ALL` / `RECALL ALL` / `RESET ALL`.
+`SAVE ALL` / `RECALL ALL` / `RESET ALL`. Globals includes rollover, USB/Bluetooth modes,
+OLED sleep and brightness, boot menu, corner-key hold shortcut, navigation keys in picture-key numbering,
+multikey settings and slots, plus all extended LED and palette controls.
 
 ### Presets
 Save the current layer or the whole keymap as a named preset (stored in the browser's
 IndexedDB), apply presets back, export/import them as JSON. A built-in "Factory defaults"
-preset matches the compiled firmware defaults.
+preset matches the compiled firmware defaults. Browser keymap presets contain key assignments
+and layer metadata, not LED/palette/device settings. Six separate firmware preset slots store
+only global device and global LED settings; their scope is listed in the UI.
 
 ### Backups
-Before **every** flash (Apply or Restore), the app dumps the complete current keymap
-(layers, names, hold threshold, LED state) and stores it as a backup — up to **100**
-backups, oldest removed automatically. Backups can be restored to the keyboard
+Before **every** flash (Apply or Restore), the app reads the complete current configuration:
+keymaps, names, hold/base layer, global and per-key custom LED settings, per-layer LED,
+gradient palettes, device/OLED settings, fixed palettes, and picker effects. It stores up to
+**100** full backups, oldest removed automatically. Full protocol-2 backups can be restored to the keyboard
 (the current state is backed up first), exported as JSON files, or deleted individually.
 
 ### Log / console
@@ -67,12 +74,12 @@ The drawer at the bottom shows all serial traffic and accepts raw firmware comma
 | `js/protocol.js` | pure protocol/model logic: parsers, serializers, diffing, validation, factory defaults |
 | `js/app.js` | Web Serial client and all UI logic (backups/presets use IndexedDB) |
 | `test/protocol.test.mjs` | Node test-suite for `js/protocol.js` — `node test/protocol.test.mjs` |
-| `test/harness.html` + `test/mock-serial.js` + `test/scenario.js` | Browser end-to-end test with a scripted mock firmware (no hardware needed): serve the folder, open `test/harness.html`, all 25 checks must show PASS in the page title |
+| `test/harness.html` + `test/mock-serial.js` + `test/scenario.js` | Browser end-to-end test with a scripted protocol-2 firmware (no hardware needed): serve the folder, open `test/harness.html`, and wait for all checks to show PASS in the page title |
 | `start.bat` | local-server launcher for Windows |
 
 ## Safety notes
 
-- Protocol major version is checked at connect (only version 1 is supported).
+- Protocol version is checked at connect; only protocol 2 is supported.
 - Opening the CDC port resets the ESP32-C3: the app waits for the `OK READY`
   boot banner, then retries `PING` until the board accepts commands.
 - Commands are sent one at a time; every reply must match the command's expected

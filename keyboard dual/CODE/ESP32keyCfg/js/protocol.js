@@ -25,7 +25,7 @@
   const KEYPRESS_ANIMS = ['OFF', 'PULSE', 'SPARKLE', 'RIPPLE', 'CROSS', 'RING', 'FIREWORK', 'COMET', 'RAIN', 'HEARTBEAT', 'BLOOM', 'ORBIT', 'RAINBOW', 'STROBE'];
   const SLEEP_ANIMS = ['OFF', 'BREATHE', 'RAINBOW'];
 
-  // Modifier bitmask, bit order matches the firmware (mods byte in the HID report).
+  /* Modifier bitmask, bit order matches the firmware (mods byte in the HID report). */
   const MODS = [
     { bit: 0x01, short: 'C',  name: 'LCtrl' },
     { bit: 0x02, short: 'S',  name: 'LShift' },
@@ -37,9 +37,7 @@
     { bit: 0x80, short: 'RG', name: 'RGUI' },
   ];
 
-  // ---------------------------------------------------------------------------
-  // HID usage table (USB Keyboard/Keypad page, see firmware HidUsages.h)
-  // ---------------------------------------------------------------------------
+  /* HID usage table (USB Keyboard/Keypad page, see firmware HidUsages.h) */
 
   const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const DIGIT_SHIFT = ['!', '@', '#', '$', '%', '^', '&', '*', '(', ')'];
@@ -115,9 +113,7 @@
     { id: 'numpad', label: 'Numpad' },
   ];
 
-  // ---------------------------------------------------------------------------
-  // Actions
-  // ---------------------------------------------------------------------------
+  /* Actions */
 
   function transparentAction() { return { t: 'transparent' }; }
   function hidAction(u, m) { return { t: 'hid', u: u | 0, m: m | 0 }; }
@@ -154,9 +150,7 @@
     return 'TRANSPARENT';
   }
 
-  // ---------------------------------------------------------------------------
-  // Labels for key caps
-  // ---------------------------------------------------------------------------
+  /* Labels for key caps */
 
   function modPrefix(m) {
     return MODS.filter((x) => (m & x.bit) !== 0).map((x) => x.short).join('+');
@@ -171,7 +165,7 @@
     return USAGE_MAP[u] || { label: '0x' + u.toString(16).toUpperCase(), sub: '' };
   }
 
-  // Returns {main, sub, cls} for rendering a key cap.
+  /* Returns {main, sub, cls} for rendering a key cap. */
   function actionLabel(a) {
     if (!a) return { main: '?', sub: '', cls: '' };
     if (a.t === 'transparent') return { main: '▽', sub: '', cls: 'k-transparent' };
@@ -204,9 +198,7 @@
                 : `${info.label} (usage 0x${a.u.toString(16).toUpperCase()})`;
   }
 
-  // ---------------------------------------------------------------------------
-  // Line parsers
-  // ---------------------------------------------------------------------------
+  /* Line parsers */
 
   function toInt(v) {
     if (typeof v === 'number' && Number.isFinite(v)) return Math.floor(v);
@@ -236,11 +228,13 @@
     return { layer: +m[1], index: +m[2], row: +m[3], col: +m[4], action };
   }
 
-  // Parses the collected lines of `GET KEYMAP [ALL]` into an array indexed by
-  // layer, each entry an array of actions indexed by key index. Missing entries
-  // are filled with TRANSPARENT, and `keymaps.incomplete` is set true so callers
-  // can detect and retry — the ESP32-C3 USB-CDC TX buffer can drop bytes from
-  // large replies, so a full dump is not always trustworthy.
+  /*
+   * Parses the collected lines of `GET KEYMAP [ALL]` into an array indexed by
+   * layer, each entry an array of actions indexed by key index. Missing entries
+   * are filled with TRANSPARENT, and `keymaps.incomplete` is set true so callers
+   * can detect and retry — the ESP32-C3 USB-CDC TX buffer can drop bytes from
+   * large replies, so a full dump is not always trustworthy.
+   */
   function parseGetKeymap(lines, expectedLayers) {
     const blocks = [];
     let current = null;
@@ -296,15 +290,204 @@
     return m ? { mask: parseInt(m[1], 16), metadata: +m[2] === 1 } : null;
   }
 
+  function parsePairs(line, prefix) {
+    if (!line || !line.startsWith(prefix)) return null;
+    const out = {};
+    for (const pair of line.slice(prefix.length).trim().split(/\s+/)) {
+      const eq = pair.indexOf('=');
+      if (eq > 0) out[pair.slice(0, eq)] = pair.slice(eq + 1);
+    }
+    return out;
+  }
+
+  function parseHexColors(hex, expectedCount) {
+    if (typeof hex !== 'string' || !/^(?:[0-9A-Fa-f]{6})+$/.test(hex)) return null;
+    if (expectedCount !== undefined && hex.length !== expectedCount * 6) return null;
+    const colors = [];
+    for (let i = 0; i < hex.length; i += 6) colors.push('#' + hex.slice(i, i + 6).toLowerCase());
+    return colors;
+  }
+
   function parseLedStatus(line) {
-    const m = /^OK LED enabled=(\d) brightness=(\d+) effect=(\d) color=0x([0-9A-Fa-f]{6}) keypress=(\d) sleep=(\d) sleep_timeout=(\d+) sleeping=(\d) ble_indicators=(\d)\s*$/.exec(line || '');
-    if (!m) return null;
+    const values = parsePairs(line, 'OK LED ');
+    if (!values) return null;
+    const integerFields = ['enabled', 'brightness', 'effect', 'fx_speed', 'keypress', 'kp_speed',
+      'sleep', 'sleep_speed', 'sleep_timeout', 'sleeping', 'ble_indicators', 'mix', 'flash', 'fade',
+      'rate', 'dither', 'dither_bits', 'dither_min', 'jitter', 'bits_now', 'subframes', 'kp_step'];
+    if (integerFields.some((key) => !/^\d+$/.test(values[key] || ''))) return null;
+    if (!/^0x[0-9A-Fa-f]{6}$/.test(values.color || '') ||
+        !/^\d+#[0-9A-Fa-f]{6}$/.test(values.backlight || '') ||
+        !/^[0-9A-Fa-f]{6}$/.test(values.next || '') ||
+        !/^[0-9A-Fa-f]{6}$/.test(values.prev || '') ||
+        !/^[0-9A-Fa-f]{6}$/.test(values.kp_rgb || '') ||
+        !/^(BASE|FIXED|RANDOM|CYCLE)$/.test(values.kp_color || '') ||
+        !/^(MAX|GRID)$/.test(values.clock || '')) return null;
+    const custom = parseHexColors(values.custom, 35);
+    if (!custom) return null;
     return {
-      enabled: m[1] === '1', brightness: +m[2], effect: LED_EFFECTS[+m[3]] || 'OFF',
-      color: '#' + m[4].toLowerCase(), keypress: KEYPRESS_ANIMS[+m[5]] || 'OFF',
-      sleep: SLEEP_ANIMS[+m[6]] || 'OFF', sleepTimeoutMs: +m[7],
-      sleeping: m[8] === '1', bleIndicators: m[9] === '1',
+      enabled: values.enabled === '1', brightness: +values.brightness,
+      effect: LED_EFFECTS[+values.effect] || 'OFF', color: '#' + values.color.slice(2).toLowerCase(),
+      keypress: KEYPRESS_ANIMS[+values.keypress] || 'OFF',
+      sleep: SLEEP_ANIMS[+values.sleep] || 'OFF', sleepTimeoutMs: +values.sleep_timeout,
+      sleeping: values.sleeping === '1', bleIndicators: values.ble_indicators === '1',
+      values, custom,
     };
+  }
+
+  function parseGlobals(line) {
+    const values = parsePairs(line, 'OK GLOBAL ');
+    if (!values) return null;
+    const integerFields = ['rollover', 'usb', 'bt', 'bt_power', 'mk', 'mk_id', 'mk_layout',
+      'save_slave', 'show_all', 'lang', 'oled_sleep', 'boot', 'boot_ms', 'nav_bright', 'oled_bright', 'menu_hold'];
+    if (integerFields.some((key) => !/^\d+$/.test(values[key] || '')) ||
+        !/^\d+,\d+,\d+,\d+,\d+$/.test(values.nav || '')) return null;
+    return values;
+  }
+
+  function parseLedLayer(line) {
+    const values = parsePairs(line, 'OK LEDLAYER ');
+    if (!values || !/^\d+$/.test(values.layer || '') || !/^\d+$/.test(values.brightness || '') ||
+        !/^\d+$/.test(values.effect || '') || !/^[0-9A-Fa-f]{6}$/.test(values.color || '')) return null;
+    return { layer: +values.layer, brightness: +values.brightness, effect: +values.effect, color: '#' + values.color.toLowerCase() };
+  }
+
+  function parsePalette(lines) {
+    const values = parsePairs(lines && lines[0], 'OK PALETTE ');
+    if (!values || !/^\d+$/.test(values.index || '') || !/^\d+$/.test(values.stops || '')) return null;
+    const count = +values.stops;
+    if (count > 8 || count === 1) return null;
+    const colors = [];
+    for (const line of lines.slice(1)) {
+      const m = /^STOP (\d+) (\d+) (\d+) (\d+)$/.exec(line);
+      if (!m || +m[1] >= count) continue;
+      if ([m[2], m[3], m[4]].some((v) => +v > 255)) return null;
+      colors[+m[1]] = rgbToHex(+m[2], +m[3], +m[4]);
+    }
+    for (let i = 0; i < count; ++i) if (!colors[i]) return null;
+    return { index: +values.index, count, colors };
+  }
+
+  function parseSwatch(line) {
+    const values = parsePairs(line, 'OK SWATCH ');
+    if (!values || !/^\d+$/.test(values.index || '') || !/^\d+$/.test(values.count || '') ||
+        !/^[A-Za-z0-9_-]*$/.test(values.name || '') || !/^(?:[0-9A-Fa-f]{6})*$/.test(values.colors || '')) return null;
+    const count = +values.count;
+    const colors = count ? parseHexColors(values.colors, count) : [];
+    if (!colors || count > 35) return null;
+    return { index: +values.index, count, name: values.name === '-' ? '' : values.name, colors };
+  }
+
+  function parseUi(line) {
+    const values = parsePairs(line, 'OK UI ');
+    if (!values) return null;
+    const fields = ['sel_min', 'sel_max', 'sel_ms', 'nav_bright', 'nav_hue', 'nav_ms', 'nav_every'];
+    return fields.every((key) => /^\d+$/.test(values[key] || '')) ? values : null;
+  }
+
+  function rgbToHex(r, g, b) {
+    return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+  }
+
+  function restoreValue(values, key, pattern) {
+    const value = values && values[key];
+    if (typeof value !== 'string' || !pattern.test(value)) throw new Error(`Invalid backup field: ${key}`);
+    return value;
+  }
+
+  function restoreInt(values, key) { return restoreValue(values, key, /^\d+$/); }
+  function restoreHex(values, key) {
+    return restoreValue(values, key, /^(?:0x|#)?[0-9A-Fa-f]{6}$/).replace(/^(?:0x|#)/, '');
+  }
+
+  function restoreRgb(values, key) {
+    const hex = restoreHex(values, key);
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ');
+  }
+
+  function globalsRestoreCommands(g) {
+    const fields = [['ROLLOVER', 'rollover'], ['USB', 'usb'], ['BT', 'bt'], ['BTPOWER', 'bt_power'],
+      ['MK', 'mk'], ['MKID', 'mk_id'], ['MKLAYOUT', 'mk_layout'], ['SAVECHANGES', 'save_slave'],
+      ['SHOWALL', 'show_all'], ['LANG', 'lang'], ['BOOTMENU', 'boot'], ['BOOTTIME', 'boot_ms'],
+      ['NAVBRIGHT', 'nav_bright'], ['OLEDBRIGHT', 'oled_bright'], ['MENUHOLD', 'menu_hold']];
+    const commands = fields.map(([command, key]) => `SET GLOBAL ${command} ${restoreInt(g, key)}`);
+    commands.push(`SET GLOBAL OLEDSLEEP ${Math.floor(+restoreInt(g, 'oled_sleep') / 1000)}`);
+    commands.push(`SET GLOBAL NAVKEYS ${restoreValue(g, 'nav', /^\d+,\d+,\d+,\d+,\d+$/).split(',').join(' ')}`);
+    return commands;
+  }
+
+  function ledRestoreCommands(led) {
+    const v = led && led.values;
+    if (!v) throw new Error('Backup has no protocol-2 LED status');
+    const effect = LED_EFFECTS[+restoreInt(v, 'effect')];
+    const keypress = KEYPRESS_ANIMS[+restoreInt(v, 'keypress')];
+    const sleep = SLEEP_ANIMS[+restoreInt(v, 'sleep')];
+    if (!effect || !keypress || !sleep) throw new Error('Invalid backup LED enum');
+    const custom = restoreValue(v, 'custom', /^(?:[0-9A-Fa-f]{6}){35}$/);
+    const backlight = restoreValue(v, 'backlight', /^\d+#[0-9A-Fa-f]{6}$/).split('#');
+    const commands = [
+      `LED ENABLE ${restoreInt(v, 'enabled') === '1' ? 'ON' : 'OFF'}`,
+      `LED BRIGHTNESS ${restoreInt(v, 'brightness')}`,
+      `LED CUSTOM ${custom}`,
+      `LED EFFECT ${effect}`,
+      `LED COLOR ${restoreRgb(v, 'color')}`,
+      `LED KEYPRESS ${keypress}`,
+      `LED SPEED EFFECT ${restoreInt(v, 'fx_speed')}`,
+      `LED SPEED KEYPRESS ${restoreInt(v, 'kp_speed')}`,
+      `LED SLEEP ${sleep}`,
+      `LED SPEED SLEEP ${restoreInt(v, 'sleep_speed')}`,
+      `LED SLEEP_TIMEOUT ${restoreInt(v, 'sleep_timeout')}`,
+      `LED BLE ${restoreInt(v, 'ble_indicators') === '1' ? 'ON' : 'OFF'}`,
+      `LED MIX ${restoreInt(v, 'mix')}`,
+      `LED KPCOLOR FIXED ${restoreRgb(v, 'kp_rgb')}`,
+      `LED KPCOLOR CYCLE ${restoreInt(v, 'kp_step')}`,
+      `LED KPCOLOR ${restoreValue(v, 'kp_color', /^(BASE|FIXED|RANDOM|CYCLE)$/)}`,
+      `LED RATE ${restoreInt(v, 'rate')}`,
+      `LED DITHER ${restoreInt(v, 'dither')}`,
+      `LED DITHERBITS ${restoreInt(v, 'dither_bits')}`,
+      `LED DITHERMIN ${restoreInt(v, 'dither_min')}`,
+      `LED CLOCK ${restoreValue(v, 'clock', /^(MAX|GRID)$/)}`,
+      `LED JITTER ${restoreInt(v, 'jitter')}`,
+      `LED BACKLIGHT ${backlight[0]} ${restoreRgb({ color: backlight[1] }, 'color')}`,
+      `LED LAYERFLASH ${restoreInt(v, 'flash') === '1' ? 'ON' : 'OFF'} ${restoreRgb(v, 'next')} ${restoreRgb(v, 'prev')} ${restoreInt(v, 'fade')}`,
+      'LED SAVE',
+    ];
+    return commands;
+  }
+
+  function layerLedRestoreCommands(layerLed) {
+    if (!Array.isArray(layerLed)) throw new Error('Backup has no per-layer LED settings');
+    return layerLed.map((s, layer) => {
+      if (!s || !Number.isInteger(s.brightness) || !Number.isInteger(s.effect) ||
+          !/^#[0-9A-Fa-f]{6}$/.test(s.color || '')) throw new Error(`Invalid LED settings for layer ${layer + 1}`);
+      return [
+        `LED LAYER ${layer} BRIGHT ${s.brightness}`,
+        `LED LAYER ${layer} EFFECT ${s.effect}`,
+        `LED LAYER ${layer} COLOR ${restoreRgb({ color: s.color }, 'color')}`,
+      ];
+    }).flat();
+  }
+
+  function paletteRestoreCommand(p) {
+    if (!p || !Number.isInteger(p.index) || !Array.isArray(p.colors) ||
+        p.colors.length === 1 || p.colors.length > 8 ||
+        p.colors.some((c) => !/^#[0-9A-Fa-f]{6}$/.test(c || ''))) throw new Error('Invalid palette in backup');
+    const hex = p.colors.map((c) => c.slice(1).toUpperCase()).join('');
+    return `SET PALETTE ${p.index} STOPS ${hex || '-'}`;
+  }
+
+  function swatchRestoreCommands(s) {
+    if (!s || !Number.isInteger(s.index) || !Array.isArray(s.colors) || s.colors.length > 35 ||
+        s.colors.some((c) => !/^#[0-9A-Fa-f]{6}$/.test(c || ''))) throw new Error('Invalid swatch palette in backup');
+    const name = String(s.name || '').toUpperCase();
+    if (!/^[A-Z0-9_-]{0,9}$/.test(name)) throw new Error('Invalid swatch name in backup');
+    const hex = s.colors.map((c) => c.slice(1).toUpperCase()).join('');
+    return [`SET SWATCH ${s.index} NAME ${name || '-'}`, `SET SWATCH ${s.index} COLORS ${hex || '-'}`];
+  }
+
+  function uiRestoreCommands(ui) {
+    return [['SEL_MIN', 'sel_min'], ['SEL_MAX', 'sel_max'], ['SEL_MS', 'sel_ms'],
+      ['NAV_BRIGHT', 'nav_bright'], ['NAV_HUE', 'nav_hue'], ['NAV_MS', 'nav_ms'],
+      ['NAV_EVERY', 'nav_every']].map(([command, key]) => `SET UI ${command} ${restoreInt(ui, key)}`);
   }
 
   function parseState(line) {
@@ -321,9 +504,7 @@
     return m ? { state: m[1], advertising: m[2] === '1' } : null;
   }
 
-  // ---------------------------------------------------------------------------
-  // Model helpers
-  // ---------------------------------------------------------------------------
+  /* Model helpers */
 
   function clone(x) { return JSON.parse(JSON.stringify(x)); }
 
@@ -333,7 +514,7 @@
     return out;
   }
 
-  // Computes the minimal change set between the device snapshot and the model.
+  /* Computes the minimal change set between the device snapshot and the model. */
   function computeDiff(snapshot, model) {
     const errors = [];
     const count = model.layerCount;
@@ -365,15 +546,13 @@
     return { layerCount: count, layerCountChanged, keyChanges, names, holdMs, baseLayer, hasChanges, errors };
   }
 
-  // ---------------------------------------------------------------------------
-  // Validation / normalization of external data (backups, presets, imports)
-  // ---------------------------------------------------------------------------
+  /* Validation / normalization of external data (backups, presets, imports) */
 
   function emptyLayer(keys) {
     return Array.from({ length: keys }, () => transparentAction());
   }
 
-  // Validates a full keymap object. Returns {ok:true, value} or {ok:false, error}.
+  /* Validates a full keymap object. Returns {ok:true, value} or {ok:false, error}. */
   function normalizeKeymapData(data, keys, maxLayers) {
     maxLayers = maxLayers || MAX_LAYERS;
     if (!data || typeof data !== 'object') return { ok: false, error: 'Not a keymap object' };
@@ -404,10 +583,12 @@
     for (let l = 0; l < layerCount; l++) {
       layerNames.push(sanitizeLayerName((data.layerNames || [])[l]) || `layer ${l + 1}`);
     }
-    return { ok: true, value: { layerCount, layerNames, holdMs, keymaps } };
+    const parsedBaseLayer = toInt(data.baseLayer);
+    const baseLayer = parsedBaseLayer !== null && parsedBaseLayer >= 0 && parsedBaseLayer < layerCount ? parsedBaseLayer : 0;
+    return { ok: true, value: { layerCount, layerNames, holdMs, baseLayer, keymaps } };
   }
 
-  // Validates a single-layer preset. Returns {ok:true, value:{name, keys}} or {ok:false, error}.
+  /* Validates a single-layer preset. Returns {ok:true, value:{name, keys}} or {ok:false, error}. */
   function normalizeLayerData(data, keys) {
     if (!data || typeof data !== 'object' || !Array.isArray(data.keys)) {
       return { ok: false, error: 'Layer preset must contain a keys array' };
@@ -425,6 +606,7 @@
   function makeBackupRecord(src) {
     return {
       kind: 'backup',
+      schemaVersion: 2,
       createdAt: Date.now(),
       device: { version: src.info ? src.info.version : null, protocol: src.info ? src.info.protocol : null },
       layerCount: src.layerCount,
@@ -433,12 +615,15 @@
       holdMs: src.holdMs,
       keymaps: clone(src.keymaps),
       led: src.led ? clone(src.led) : null,
+      globals: src.globals ? clone(src.globals) : null,
+      layerLed: src.layerLed ? clone(src.layerLed) : null,
+      palettes: src.palettes ? clone(src.palettes) : null,
+      swatches: src.swatches ? clone(src.swatches) : null,
+      ui: src.ui ? clone(src.ui) : null,
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // Factory defaults (mirror Keymaps.cpp / KeyboardConfig.h compiled defaults)
-  // ---------------------------------------------------------------------------
+  /* Factory defaults (mirror Keymaps.cpp / KeyboardConfig.h compiled defaults) */
 
   const FACTORY_LAYER0 = [
     [0x4C, 0], [0x27, 0], [0xE2, 0], [0x17, 0], [0x4F, 0],
@@ -475,7 +660,11 @@
     transparentAction, hidAction, layerAction, normalizeAction, actionsEqual,
     serializeAction, actionLabel, actionDescription, usageInfo, modsLabel, modPrefix,
     parseInfo, parseKeyLine, parseGetKeymap, parseGetLayers, parseHold, parseDirty,
-    parseLedStatus, parseState, parseBleStatus,
+    parseLedStatus, parseGlobals, parseLedLayer, parsePalette, parseSwatch, parseUi,
+    parseState, parseBleStatus,
+    globalsRestoreCommands, ledRestoreCommands, layerLedRestoreCommands,
+    paletteRestoreCommand, swatchRestoreCommands, uiRestoreCommands,
+    rgbToHex,
     clone, sanitizeLayerName, computeDiff,
     normalizeKeymapData, normalizeLayerData, makeBackupRecord,
     factoryKeymap, emptyLayer,

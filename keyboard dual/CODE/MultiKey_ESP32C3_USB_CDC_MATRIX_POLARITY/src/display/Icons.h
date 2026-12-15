@@ -2,12 +2,14 @@
 
 #include <Arduino.h>
 
-// 12x12 menu icons, one byte per row (12 bits used, MSB = leftmost).
-// Icon order matches MenuApp's main menu: keyboard, LED, connection, games.
+/*
+ * 12x12 menu icons, one byte per row (12 bits used, MSB = leftmost).
+ * Icon order matches MenuApp's main menu: keyboard, LED, connection, games.
+ */
 
 namespace Icons {
 
-// 12x12 icons, two bytes per row (MSB = leftmost pixel).
+/* 12x12 icons, two bytes per row (MSB = leftmost pixel). */
 static const uint8_t KEYBOARD[24] = {
     0x3F, 0xF0, 0x40, 0x08, 0x4F, 0xD8, 0x48, 0x18, 0x4F, 0xD8, 0x40, 0x08,
     0x40, 0x08, 0x40, 0x08, 0x41, 0x08, 0x41, 0x08, 0x40, 0x08, 0x00, 0x00,
@@ -43,4 +45,4 @@ static const uint8_t SCREEN[24] = {
     0x20, 0x04, 0x20, 0x04, 0x1F, 0xF8, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00,
 };
 
-} // namespace Icons
+} /* namespace Icons */

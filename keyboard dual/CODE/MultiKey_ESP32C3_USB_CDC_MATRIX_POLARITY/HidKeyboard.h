@@ -15,6 +15,10 @@ public:
     void update(const bool pressed[Config::NUM_KEYS],
                 const KeyAction latched[Config::NUM_KEYS]);
     void requestReport() { _forceReport = true; }
+    void releaseAll() {
+        sendReleaseAll();
+        _forceReport = true;
+    }
     void updateDumpCharacteristic();
 
     bool isConnected() const { return _connected; }
@@ -22,8 +26,10 @@ public:
     void onHostConnect();
     void onHostDisconnect();
 
-    // Both report sizes are always compiled in; the active one is selected at
-    // runtime through GlobalSettings.rollover.
+    /*
+     * Both report sizes are always compiled in; the active one
+     * is selected at runtime through GlobalSettings.rollover.
+     */
     void setRollover(RolloverMode mode) { _rollover = mode; _forceReport = true; }
     RolloverMode rollover() const { return _rollover; }
 

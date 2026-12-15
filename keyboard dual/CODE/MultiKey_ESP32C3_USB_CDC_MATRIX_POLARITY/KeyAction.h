@@ -2,7 +2,10 @@
 
 #include <Arduino.h>
 
-// HID usages below 0xE0 and modifier usages 0xE0..0xE7 are stored in usage.
+/*
+ * HID usages below 0xE0 and modifier usages 0xE0..0xE7
+ * are stored in usage.
+ */
 enum ActionType : uint8_t {
     ACTION_HID = 0,
     ACTION_LAYER = 1,

@@ -49,7 +49,7 @@ constexpr BuiltinPalette BUILTINS[NUM_PALETTES] = {
 
 #undef C
 
-} // namespace
+} /* namespace */
 
 namespace {
 
@@ -62,7 +62,7 @@ struct SwatchRecipe {
 };
 
 constexpr SwatchRecipe SWATCH_RECIPES[] = {
-    // name      hue  span  saturation per row          value per row
+    /* name      hue  span  saturation per row          value per row */
     { "BASIC",     0, 219, {255, 255, 170,  90,   0}, {255, 140, 255, 255, 255} },
     { "VIVID",     0, 219, {255, 255, 255, 255, 255}, {255, 210, 160, 110,  60} },
     { "PASTEL",    0, 219, {150, 110,  80,  55,  35}, {255, 255, 255, 255, 255} },
@@ -73,7 +73,7 @@ constexpr SwatchRecipe SWATCH_RECIPES[] = {
 };
 
 void fillWhites(SwatchPalette &p) {
-    // Colour temperatures (warm to cool) at five brightness levels.
+    /* Colour temperatures (warm to cool) at five brightness levels. */
     static const uint8_t TEMPS[7][3] = {
         {255, 120,  30}, {255, 160,  70}, {255, 197, 143}, {255, 228, 206},
         {255, 255, 255}, {201, 226, 255}, {160, 190, 255},
@@ -89,7 +89,7 @@ void fillWhites(SwatchPalette &p) {
     }
 }
 
-} // namespace
+} /* namespace */
 
 void initDefaultSwatches(SwatchSet &set) {
     memset(&set, 0, sizeof(set));
@@ -109,7 +109,7 @@ void initDefaultSwatches(SwatchSet &set) {
                 const uint8_t hue = static_cast<uint8_t>(r.hueStart + (static_cast<uint16_t>(r.hueSpan) * col) / 6);
                 CRGB c = CHSV(hue, r.sat[row], r.val[row]);
                 if (p == 0 && row == 4) {
-                    // BASIC: bottom row is white to black greys.
+                    /* BASIC: bottom row is white to black greys. */
                     const uint8_t g = static_cast<uint8_t>(255 - col * 40);
                     c = CRGB(g, g, g);
                 }
@@ -139,7 +139,7 @@ CRGB paletteColor(const Palette &palette, uint8_t position) {
     if (palette.count == 1) {
         return CRGB(palette.color[0][0], palette.color[0][1], palette.color[0][2]);
     }
-    // Crossfade between adjacent stops across the 0..255 range.
+    /* Crossfade between adjacent stops across the 0..255 range. */
     const uint16_t span = static_cast<uint16_t>(palette.count - 1) * 255UL;
     const uint32_t scaled = static_cast<uint32_t>(position) * span / 255;
     const uint8_t stop = scaled / 255;

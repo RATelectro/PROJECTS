@@ -40,7 +40,7 @@ public:
     void begin();
     void update();
 
-    // Debounced key state and edge detection for the current update() pass.
+    /* Debounced key state and edge detection for the current update() pass. */
     bool isPressed(uint8_t index) const;
     bool rawIsPressed(uint8_t index) const;
     bool justPressed(uint8_t index) const;
@@ -58,7 +58,7 @@ public:
     uint16_t holdDurationThreshold() const { return _data.holdMs; }
     bool setHoldDurationThreshold(uint16_t durationMs);
 
-    // Layer state. MOMENTARY layers override the base; SWITCH and MODAL set it.
+    /* Layer state. MOMENTARY layers override the base; SWITCH and MODAL set it. */
     uint8_t activeLayer() const;
     uint8_t baseLayer() const { return _data.baseLayer; }
     bool setBaseLayer(uint8_t layer);
@@ -67,7 +67,7 @@ public:
     const char *layerName(uint8_t layer) const;
     bool setLayerName(uint8_t layer, const char *name);
 
-    // RAM keymap editing, explicit NVS save/recall, and compiled defaults.
+    /* RAM keymap editing, explicit NVS save/recall, and compiled defaults. */
     KeyAction keyAction(uint8_t layer, uint8_t index) const;
     bool setKeyAction(uint8_t layer, uint8_t index, const KeyAction &action);
     bool saveKeymaps(int layer = -1);   // -1 = all layers and metadata.
@@ -77,51 +77,59 @@ public:
     bool metadataDirty() const { return _metadataDirty; }
     bool storageAvailable() const { return _storeReady; }
 
-    // Per-layer LED settings (stored inside the keymap).
+    /* Per-layer LED settings (stored inside the keymap). */
     LayerLedSettings layerLed(uint8_t layer) const;
     bool setLayerLed(uint8_t layer, const LayerLedSettings &settings);
 
-    // User palettes (stored inside the keymap).
+    /* User palettes (stored inside the keymap). */
     const Palette *palettes() const { return _data.palettes; }
     Palette *palettes() { return _data.palettes; }
     bool savePalettes() { return _storeReady && _store.save(_data); }
 
-    // Fixed-colour palettes for the colour picker (own NVS blob).
+    /* Fixed-colour palettes for the colour picker (own NVS blob). */
     SwatchSet &swatches() { return _swatches; }
     bool saveSwatches() { return _storeReady && _store.saveSwatches(_swatches); }
-    // On-device UI LED effects (picker sweep / nav pulse).
+    /* On-device UI LED effects (picker sweep / nav pulse). */
     UiSettings &ui() { return _ui; }
-    // Keypress effect colour (applied immediately, stored in NVS).
+    /* Keypress effect colour (applied immediately, stored in NVS). */
     bool setKeypressColor(const KeypressColorSettings &settings) {
         _led.setKeypressColor(settings);
         return _storeReady && _store.saveKeypressColor(settings);
     }
     bool saveUi() { return _storeReady && _store.saveUi(_ui); }
 
-    // Device-wide global settings (rollover, USB/BT, multikey, OLED...).
+    /* Device-wide global settings (rollover, USB/BT, multikey, OLED...). */
     GlobalSettings &globals() { return _globals; }
+    uint8_t oledBrightness() const { return _oled.brightness; }
+    bool setOledBrightness(uint8_t brightness);
+    uint8_t menuHoldEnabled() const { return _oled.menuHoldEnabled; }
+    bool setMenuHoldEnabled(bool enabled);
     bool saveGlobals();
-    // LED output pipeline (rate, dithering, subframe clock, jitter). Applied
-    // immediately and written to NVS.
+    /*
+     * LED output pipeline (rate, dithering, subframe clock, jitter). Applied
+     * immediately and written to NVS.
+     */
     bool setLedOutput(const LedOutputSettings &settings);
     void noteGlobalsChanged() { _globalsDirty = true; _globalsChangedAtMs = millis(); }
 
-    // Preset slots: full global configuration snapshots.
+    /* Preset slots: full global configuration snapshots. */
     bool savePresetSlot(uint8_t slot);
     bool loadPresetSlot(uint8_t slot);
     bool presetExists(uint8_t slot) const;
 
-    // Multikey configuration slots on the master.
+    /* Multikey configuration slots on the master. */
     bool saveMultikeyConfigSlot(uint8_t slot, const char *name);
     bool loadMultikeyConfigSlot(uint8_t slot);
     bool storeMultikeyBlob(uint8_t slot, const MultikeySlotBlob &blob);
 
-    // Full configuration apply (used by preset load and multikey pushes).
+    /* Full configuration apply (used by preset load and multikey pushes). */
     void applyReceivedConfig(const GlobalSettings &globals, const LedGlobalSettings &led);
     void applyGlobalSettings(); // rollover / BT power / link role from globals
 
-    // LED settings persistence (NVS). Settings are written automatically after
-    // a quiet delay; this forces an immediate save (used by the LED SAVE cmd).
+    /*
+     * LED settings persistence (NVS). Settings are written automatically after
+     * a quiet delay; this forces an immediate save (used by the LED SAVE cmd).
+     */
     bool saveLedSettings();
 
     LedController &led() { return _led; }
@@ -145,6 +153,7 @@ private:
     void markAllDirty();
     void clearMomentaryLayers();
     void persistQuietSettings(uint32_t nowMs);
+    void checkMenuHoldCombo(uint32_t nowMs);
 
     MatrixScanner _scanner;
     LedController _led;
@@ -156,6 +165,7 @@ private:
     GameManager _games;
     KeymapData _data = {};
     GlobalSettings _globals = defaultGlobalSettings();
+    OledSettings _oled = defaultOledSettings();
     SwatchSet _swatches = {};
     UiSettings _ui = defaultUiSettings();
     bool _storeReady = false;
@@ -166,6 +176,8 @@ private:
     uint32_t _globalsChangedAtMs = 0;
     uint32_t _lastGlobalsSaveAttemptMs = 0;
     uint32_t _lastKeyActivityMs = 0;
+    uint32_t _menuHoldSinceMs = 0;
+    bool _menuHoldLatched = false;
 
     bool _physicalPressed[Config::NUM_KEYS] = {};
     KeyAction _latched[Config::NUM_KEYS] = {};
