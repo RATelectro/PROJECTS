@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RGB Lamp — BLE Control</title>
+<style>
+  :root {
+    --bg: #101418;
+    --card: #1a2027;
+    --card2: #222a33;
+    --text: #e8edf2;
+    --dim: #8a97a5;
+    --accent: #22c55e;
+    --accent2: #0ea5e9;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    max-width: 760px; margin-inline: auto;
+  }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; }
+  .card {
+    background: var(--card); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px;
+  }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  button {
+    background: var(--card2); color: var(--text); border: 1px solid #33404d;
+    border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent2); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #06210f; font-weight: 600; }
+  button.danger { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  button.on { background: var(--accent2); border-color: var(--accent2); color: #032030; font-weight: 600; }
+  #status { font-size: 13px; color: var(--dim); }
+  #status.ok { color: var(--accent); font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); display: inline-block; }
+  .dot.ok { background: var(--accent); }
+  .modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+  .modes button { text-align: left; }
+  label.small { font-size: 13px; color: var(--dim); min-width: 72px; }
+  input[type=range] { width: 100%; accent-color: var(--accent2); }
+  input[type=time], select {
+    background: var(--card2); color: var(--text); border: 1px solid #33404d;
+    border-radius: 6px; padding: 6px 8px; font-size: 14px;
+  }
+  input[type=text], input:not([type]) {
+    background: var(--card2); color: var(--text); border: 1px solid #33404d;
+    border-radius: 6px; padding: 8px; width: 100px; font-family: ui-monospace, monospace;
+  }
+  input[type=color] {
+    width: 54px; height: 40px; border: 1px solid #33404d; border-radius: 8px;
+    background: var(--card2); padding: 2px; cursor: pointer;
+  }
+  .hex { font-family: ui-monospace, monospace; font-size: 15px; min-width: 78px; }
+  .palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+  .pal {
+    height: 44px; border-radius: 8px; border: 2px solid transparent; cursor: pointer;
+    display: flex; align-items: flex-end; padding: 4px 6px;
+    font-size: 10.5px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8);
+  }
+  .pal.sel { border-color: #fff; box-shadow: 0 0 0 2px var(--accent2); }
+  .timer {
+    display: grid; grid-template-columns: 28px 108px 1fr 150px 42px; gap: 8px;
+    align-items: center; margin-bottom: 8px;
+  }
+  .timer .bri { display: flex; align-items: center; gap: 6px; }
+  .note { font-size: 12.5px; color: var(--dim); margin-top: 8px; }
+  .val { font-family: ui-monospace, monospace; font-size: 13px; color: var(--text); min-width: 34px; text-align: right; }
+  #clock { font-family: ui-monospace, monospace; font-size: 16px; }
+  .hidden { display: none; }
+  #noble {
+    background: #3b2a12; border: 1px solid #8a6d3b; color: #e8c988;
+    padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 14px;
+  }
+</style>
+</head>
+<body>
+
+<h1>RGB Lamp <span style="color:var(--dim);font-weight:400">· 28 LED · BLE</span></h1>
+
+<div id="noble" class="hidden">
+  Web Bluetooth is not available in this browser. Use Chrome or Edge on a desktop/Android,
+  and open the page from <code>localhost</code> or HTTPS.
+</div>
+
+<div class="card">
+  <div class="row">
+    <span id="dot" class="dot"></span>
+    <span id="status">Disconnected</span>
+    <span class="grow"></span>
+    <span id="clock">--:--</span>
+    <button id="syncTime" title="Send the current time to the lamp">Sync time</button>
+    <button id="connect" class="primary">Connect</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Animation</h2>
+  <div class="modes" id="modes"></div>
+</div>
+
+<div class="card">
+  <div class="row" style="margin-bottom:12px">
+    <label class="small" for="speed">Speed</label>
+    <input type="range" id="speed" min="0" max="255" class="grow">
+    <span class="val" id="speedVal"></span>
+  </div>
+  <div class="row">
+    <label class="small" for="bri">Brightness</label>
+    <input type="range" id="bri" min="1" max="255" class="grow">
+    <span class="val" id="briVal"></span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Static color</h2>
+  <div class="row">
+    <input type="color" id="picker" value="#ff5a00">
+    <span class="hex" id="hexOut">#FF5A00</span>
+    <input type="text" id="hexIn" placeholder="RRGGBB" maxlength="7">
+    <button id="applyHex">Set</button>
+    <span class="note grow">Picking a color switches the lamp to Static Color mode.</span>
+  </div>
+</div>
+
+<div class="card" id="palCard">
+  <h2>Palette <span id="palName" style="color:var(--text);text-transform:none"></span></h2>
+  <div class="palettes" id="palettes"></div>
+  <div class="row" style="margin-top:12px">
+    <label class="small" for="hue">Hue shift</label>
+    <input type="range" id="hue" min="0" max="255" class="grow">
+    <span class="val" id="hueVal"></span>
+  </div>
+  <div class="note">Palette and hue shift are stored separately for every animation.</div>
+</div>
+
+<div class="card">
+  <h2>Daily schedule — 4 timers</h2>
+  <div id="timers"></div>
+  <div class="row">
+    <button id="saveTimers" class="primary">Save timers</button>
+    <span class="note grow">Each minute the lamp applies the latest enabled timer at or before the current time. Sync the clock first.</span>
+  </div>
+</div>
+
+<script>
+"use strict";
+// Nordic UART Service UUIDs (must match ble_proto.cpp)
+const SVC = "6e400001-b5a3-f393-e0e9-e50e24dcca9e";
+const CHR_RX = "6e400002-b5a3-f393-e0e9-e50e24dcca9e"; // write
+const CHR_TX = "6e400003-b5a3-f393-e0e9-e50e24dcca9e"; // notify
+
+const MODES = ["Static Color","Rainbow Flow","Theater Chase","Cylon Scan",
+  "Twinkle","Fire","Ocean Waves","Breath","Comet","Confetti","Bounce"];
+
+// Display-only mirrors of the 24 firmware palettes (gradient chip previews)
+const PALETTES = [
+  {n:"Rainbow",      g:"linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)"},
+  {n:"Rainbow Stripes",g:"repeating-linear-gradient(90deg,#f00 0 14%,#ff0 14% 28%,#0f0 28% 42%,#0ff 42% 57%,#00f 57% 71%,#f0f 71% 85%,#f00 85% 100%)"},
+  {n:"Cloud",        g:"linear-gradient(90deg,#fff,#bcd8ff,#4a7dd4,#122a6b)"},
+  {n:"Ocean",        g:"linear-gradient(90deg,#00ffd0,#00a0c8,#004090,#001040)"},
+  {n:"Heat",         g:"linear-gradient(90deg,#000,#a00,#f80,#ff0,#fff)"},
+  {n:"Lava",         g:"linear-gradient(90deg,#100000,#700000,#e04000,#ff9000)"},
+  {n:"Forest",       g:"linear-gradient(90deg,#021800,#0a5a18,#2fae3f,#a8ff70)"},
+  {n:"Party",        g:"repeating-linear-gradient(90deg,#ff0040 0 12%,#ffe800 12% 25%,#00ff90 25% 37%,#00c8ff 37% 50%,#8000ff 50% 62%,#ff0040 62% 75%,#0f0 75% 87%,#0ff 87% 100%)"},
+  {n:"Sunset",       g:"linear-gradient(90deg,#200040,#600830,#b02018,#e86018,#ffb040,#ffe08c)"},
+  {n:"Sunrise",      g:"linear-gradient(90deg,#080828,#3c1450,#b45050,#ffaa5a,#ffe6a0)"},
+  {n:"Ice",          g:"linear-gradient(90deg,#000820,#003c78,#00a0c8,#78dcff,#fff)"},
+  {n:"Ember",        g:"linear-gradient(90deg,#000,#500000,#b41e00,#ff6e00,#ffdc50)"},
+  {n:"Pastel",       g:"linear-gradient(90deg,#ffaac2,#c8aaff,#a0c8ff,#aaffd2,#e6ffb4,#ffd2aa)"},
+  {n:"Neon",         g:"linear-gradient(90deg,#14003c,#7800b4,#ff00a0,#00dcff,#00ff78,#b4ff00)"},
+  {n:"Candy",        g:"repeating-linear-gradient(90deg,#ff0080 0 15%,#fff 15% 30%,#00ffbe 30% 45%,#fff 45% 60%,#ffbe00 60% 75%,#fff 75% 90%,#7800ff 90% 100%)"},
+  {n:"Emerald",      g:"linear-gradient(90deg,#00140a,#005028,#00a050,#3cdc78,#c8ffb4)"},
+  {n:"Cyberpunk",    g:"linear-gradient(90deg,#0a0028,#500078,#ff00b4,#00b4ff,#00ffc8)"},
+  {n:"Autumn",       g:"linear-gradient(90deg,#280a00,#782800,#c85a00,#e69614,#78140a)"},
+  {n:"Winter",       g:"linear-gradient(90deg,#c8dcff,#78aaf0,#285aa8,#0a1e5a,#000a28)"},
+  {n:"Spring",       g:"linear-gradient(90deg,#003c14,#3ca03c,#b4e678,#ffb4c8,#fff0fa)"},
+  {n:"Coffee",       g:"linear-gradient(90deg,#140800,#3c1e0a,#78461e,#be8c5a,#f5dcb4)"},
+  {n:"Galaxy",       g:"linear-gradient(90deg,#02000a,#1e003c,#500082,#283cb4,#8c78ff,#fff)"},
+  {n:"Vintage",      g:"linear-gradient(90deg,#28140a,#5a3c28,#966e50,#c8aa8c,#f0e1c8)"},
+  {n:"Mint & Rose",  g:"linear-gradient(90deg,#003c32,#3cc8a0,#dcffe6,#ffa0b4,#c83c6e)"},
+];
+
+// ---------------------------------------------------------------- state
+let state = {
+  mode: 1, speed: 120, bri: 200, color: "#FF5A00",
+  pal: new Array(11).fill(0), shift: new Array(11).fill(0),
+  timers: [], time: "", timeok: 0,
+};
+let device = null, rxChar = null, txChar = null;
+let rxBuf = "";
+let uiSync = false; // true while pushing state into controls (don't re-send)
+const enc = new TextEncoder(), dec = new TextDecoder();
+
+const $ = id => document.getElementById(id);
+
+// ------------------------------------------------------------- transport
+async function send(obj) {
+  if (!rxChar) return;
+  const data = enc.encode(JSON.stringify(obj) + "\n");
+  try {
+    for (let i = 0; i < data.length; i += 18)
+      await rxChar.writeValueWithResponse(data.slice(i, i + 18));
+  } catch (e) {
+    // stay in the current connection state, just surface the error
+    $("status").textContent = "Write failed: " + e.message;
+    $("status").classList.remove("ok");
+  }
+}
+
+const throttle = (() => {
+  const t = {};
+  return (key, ms, fn) => { clearTimeout(t[key]); t[key] = setTimeout(fn, ms); };
+})();
+
+async function connect() {
+  if (!navigator.bluetooth) { $("noble").classList.remove("hidden"); return; }
+  try {
+    setStatus(false, "Choosing device…");
+    device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [SVC],
+    });
+    device.addEventListener("gattserverdisconnected", onDisconnected);
+    setStatus(false, "Connecting…");
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SVC);
+    txChar = await svc.getCharacteristic(CHR_TX);
+    rxChar = await svc.getCharacteristic(CHR_RX);
+    await txChar.startNotifications();
+    txChar.addEventListener("characteristicvaluechanged", onNotify);
+    setStatus(true, "Connected");
+    syncTime();          // send phone time, then ask for full state
+    await send({ t: "get" });
+  } catch (e) {
+    setStatus(false, "Connection cancelled/failed: " + e.message);
+  }
+}
+
+function onDisconnected() {
+  setStatus(false, "Disconnected");
+  rxChar = txChar = null;
+}
+
+function onNotify(ev) {
+  rxBuf += dec.decode(ev.target.value);
+  if (rxBuf.length > 1500) rxBuf = "";
+  let msg = null;
+  try { msg = JSON.parse(rxBuf); } catch (e) { return; } // wait for more chunks
+  rxBuf = "";
+  if (msg && msg.t === "state") applyState(msg);
+}
+
+function setStatus(ok, text) {
+  $("dot").classList.toggle("ok", ok);
+  $("status").textContent = text;
+  $("status").classList.toggle("ok", ok);
+  $("connect").textContent = ok ? "Disconnect" : "Connect";
+  $("connect").classList.toggle("danger", ok);
+  $("connect").classList.toggle("primary", !ok);
+}
+
+function syncTime() {
+  const d = new Date();
+  send({ t: "time", hh: d.getHours(), mm: d.getMinutes(), ss: d.getSeconds() });
+}
+
+// ------------------------------------------------------------ state sync
+function applyState(s) {
+  uiSync = true;
+  state.mode = s.mode; state.speed = s.speed; state.bri = s.bri;
+  state.color = s.color.toUpperCase();
+  state.pal = s.pal; state.shift = s.shift;
+  state.timers = s.timers; state.time = s.time; state.timeok = s.timeok;
+
+  renderModes(); renderSliders(); renderColor(); renderPaletteUI();
+  renderTimers(); renderClock();
+  uiSync = false;
+}
+
+function renderClock() {
+  $("clock").textContent = state.timeok ? state.time : "--:--";
+  $("clock").title = state.timeok ? "Lamp clock" : "Lamp clock not synced — press Sync time";
+}
+
+// ------------------------------------------------------------------- UI
+function renderModes() {
+  document.querySelectorAll("#modes button").forEach((b, i) =>
+    b.classList.toggle("on", i === state.mode));
+}
+
+function renderSliders() {
+  $("speed").value = state.speed;
+  $("speedVal").textContent = Math.round(state.speed / 255 * 100) + "%";
+  $("bri").value = state.bri;
+  $("briVal").textContent = Math.round(state.bri / 255 * 100) + "%";
+}
+
+function renderColor() {
+  $("picker").value = state.color;
+  $("hexOut").textContent = state.color;
+  if (document.activeElement !== $("hexIn")) $("hexIn").value = state.color.slice(1);
+}
+
+function renderPaletteUI() {
+  const isAnim = state.mode >= 1 && state.mode <= 10;
+  $("palCard").style.opacity = isAnim ? 1 : 0.45;
+  const idx = isAnim ? state.pal[state.mode] : 0;
+  document.querySelectorAll(".pal").forEach((el, i) =>
+    el.classList.toggle("sel", isAnim && i === idx));
+  $("palName").textContent = isAnim ? "· " + PALETTES[idx].n : "(static color)";
+  $("hue").disabled = !isAnim;
+  $("hue").value = isAnim ? state.shift[state.mode] : 0;
+  $("hueVal").textContent = isAnim ? state.shift[state.mode] : "-";
+}
+
+function renderTimers() {
+  document.querySelectorAll("#timers .timer").forEach((row, i) => {
+    const t = state.timers[i] || { en: 0, hh: 0, mm: 0, mode: 1, bri: 200 };
+    row.querySelector("input[type=checkbox]").checked = !!t.en;
+    row.querySelector("input[type=time]").value =
+      String(t.hh).padStart(2, "0") + ":" + String(t.mm).padStart(2, "0");
+    row.querySelector("select").value = t.mode;
+    const r = row.querySelector("input[type=range]");
+    r.value = t.bri;
+    row.querySelector(".val").textContent = Math.round(t.bri / 255 * 100) + "%";
+  });
+}
+
+function buildUI() {
+  // mode buttons
+  MODES.forEach((name, i) => {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.onclick = () => { if (!uiSync) send({ t: "mode", v: i }); };
+    $("modes").appendChild(b);
+  });
+  // sliders
+  $("speed").oninput = e => {
+    $("speedVal").textContent = Math.round(e.target.value / 255 * 100) + "%";
+    throttle("speed", 60, () => send({ t: "speed", v: +e.target.value }));
+  };
+  $("bri").oninput = e => {
+    $("briVal").textContent = Math.round(e.target.value / 255 * 100) + "%";
+    throttle("bri", 60, () => send({ t: "bri", v: +e.target.value }));
+  };
+  // color picker (native control produces #rrggbb hex)
+  $("picker").oninput = e => {
+    const hex = e.target.value.toUpperCase();
+    $("hexOut").textContent = hex;
+    if (document.activeElement !== $("hexIn")) $("hexIn").value = hex.slice(1);
+    throttle("color", 60, () => {
+      send({ t: "color", v: hex });
+      if (state.mode !== 0) send({ t: "mode", v: 0 });
+    });
+  };
+  const applyHexInput = () => {
+    let h = $("hexIn").value.trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{6}$/.test(h)) {
+      const hex = "#" + h.toUpperCase();
+      send({ t: "color", v: hex });
+      if (state.mode !== 0) send({ t: "mode", v: 0 });
+    } else {
+      $("hexIn").value = state.color.slice(1);
+    }
+  };
+  $("applyHex").onclick = applyHexInput;
+  $("hexIn").onkeydown = e => { if (e.key === "Enter") applyHexInput(); };
+  // palettes
+  PALETTES.forEach((p, i) => {
+    const d = document.createElement("div");
+    d.className = "pal";
+    d.style.background = p.g;
+    d.textContent = p.n;
+    d.title = p.n;
+    d.onclick = () => {
+      if (uiSync || state.mode < 1 || state.mode > 10) return;
+      send({ t: "pal", a: state.mode, v: i });
+    };
+    $("palettes").appendChild(d);
+  });
+  // hue shift
+  $("hue").oninput = e => {
+    $("hueVal").textContent = e.target.value;
+    if (uiSync || state.mode < 1 || state.mode > 10) return;
+    const v = +e.target.value;
+    throttle("hue", 80, () => send({ t: "shift", a: state.mode, v }));
+  };
+  // timers
+  for (let i = 0; i < 4; i++) {
+    const row = document.createElement("div");
+    row.className = "timer";
+    row.innerHTML =
+      `<input type="checkbox" title="Enable timer ${i + 1}">
+       <input type="time">
+       <select>${MODES.map((m, j) => `<option value="${j}">${m}</option>`).join("")}</select>
+       <span class="bri"><input type="range" min="1" max="255" class="grow"><span class="val"></span></span>
+       <span class="note">#${i + 1}</span>`;
+    const r = row.querySelector("input[type=range]");
+    r.oninput = () => row.querySelector(".val").textContent =
+      Math.round(r.value / 255 * 100) + "%";
+    $("timers").appendChild(row);
+  }
+  $("saveTimers").onclick = () => {
+    document.querySelectorAll("#timers .timer").forEach((row, i) => {
+      const [hh, mm] = row.querySelector("input[type=time]").value.split(":").map(Number);
+      send({
+        t: "timer", i,
+        en: row.querySelector("input[type=checkbox]").checked ? 1 : 0,
+        hh: isNaN(hh) ? 0 : hh, mm: isNaN(mm) ? 0 : mm,
+        mode: +row.querySelector("select").value,
+        bri: +row.querySelector("input[type=range]").value,
+      });
+    });
+  };
+  $("connect").onclick = () => { device && device.gatt.connected ? device.gatt.disconnect() : connect(); };
+  $("syncTime").onclick = syncTime;
+  if (!navigator.bluetooth) $("noble").classList.remove("hidden");
+}
+
+buildUI();
+</script>
+</body>
+</html>

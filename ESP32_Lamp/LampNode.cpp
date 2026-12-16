@@ -236,7 +236,6 @@ static LampNode::Impl* activeImpl = nullptr;
 class ServerCallbacks final : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, NimBLEConnInfo& info) override {
     if (activeImpl == nullptr || activeImpl->events == nullptr) return;
-    activeImpl->server->updateConnParams(info.getConnHandle(), 24, 48, 0, 1000);
     Serial.printf("BLE incoming connected, handle %u\n", info.getConnHandle());
     Event event{};
     event.kind = EventKind::INCOMING_CONNECT;
@@ -1658,12 +1657,22 @@ bool LampNode::Impl::writeCompressedOtaData(const uint8_t* data, size_t length) 
   size_t consumed = 0;
   const bool finalInput = bleOtaReceived + length == bleOtaSize;
   while (consumed < length) {
+    if (bleOtaDictOffset >= sizeof(bleOtaDict)) {
+      bleOtaErrorCode = -103;
+      return false;
+    }
     size_t inputLength = length - consumed;
     size_t outputLength = sizeof(bleOtaDict) - bleOtaDictOffset;
     const tinfl_status status = tinfl_decompress(
         &bleOtaInflator, data + consumed, &inputLength, bleOtaDict,
         bleOtaDict + bleOtaDictOffset, &outputLength,
         finalInput ? 0 : TINFL_FLAG_HAS_MORE_INPUT);
+    if (inputLength > length - consumed || outputLength > sizeof(bleOtaDict) - bleOtaDictOffset) {
+      bleOtaErrorCode = -104;
+      Serial.printf("Invalid inflate state: offset %u, input %u, output %u\n",
+                    bleOtaDictOffset, inputLength, outputLength);
+      return false;
+    }
     consumed += inputLength;
     if (!writeOtaImage(bleOtaDict + bleOtaDictOffset, outputLength)) return false;
     bleOtaDictOffset = (bleOtaDictOffset + outputLength) & (TINFL_LZ_DICT_SIZE - 1);

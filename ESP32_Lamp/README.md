@@ -25,7 +25,7 @@ Edit `BoardConfig.h` for your hardware. Defaults are:
 | Strip length | 12 LEDs |
 | WS2812B output | SPI2 with DMA, 50 fps |
 | Built-in user LED PWM | GPIO8, active low |
-| Firmware version | `1.3.4` |
+| Firmware version | `1.3.6` |
 
 The usual ESP32-C3 Super Mini has a single built-in LED, not an onboard RGB strip. Connect an external WS2812B strip with a suitable 5 V supply, common ground, and appropriate data-line level shifting/protection. Do not power a large strip from the board’s small regulator.
 
