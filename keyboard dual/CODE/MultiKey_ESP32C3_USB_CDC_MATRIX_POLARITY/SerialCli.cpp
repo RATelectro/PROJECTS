@@ -1311,6 +1311,22 @@ void SerialCli::emitKeyEvent(const KeyEvent &event) {
   _keyboard.link().comWrite(reinterpret_cast<const uint8_t *>(line), strlen(line));
 }
 
+void SerialCli::emitHidEvent(uint8_t usage, uint8_t modifiers, bool pressed) {
+  if (!_events) return;
+  char line[64];
+  snprintf(line, sizeof(line), "EVENT HID type=%s usage=0x%02X mods=0x%02X\n",
+           pressed ? "PRESS" : "RELEASE", usage, modifiers);
+  Serial.print(line);
+  _keyboard.link().comWrite(reinterpret_cast<const uint8_t *>(line), strlen(line));
+}
+
+void SerialCli::emitHidReleaseAll() {
+  if (!_events) return;
+  const char line[] = "EVENT HID type=CLEAR usage=0x00 mods=0x00\n";
+  Serial.print(line);
+  _keyboard.link().comWrite(reinterpret_cast<const uint8_t *>(line), strlen(line));
+}
+
 void SerialCli::emitLayerEvent(uint8_t active, uint8_t base) {
   if (!_events) return;
   char line[48];

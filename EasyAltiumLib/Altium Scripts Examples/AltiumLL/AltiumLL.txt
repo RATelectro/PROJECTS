@@ -1,0 +1,10 @@
+electronicrat@gmail.com
+WaldorfBlofeld1
+C:\Users\rorka\Downloads
+D:\TMP\Desktop\FXcursion-HW\HW\AltiumLL\SamacSys.SchLib
+D:\TMP\Desktop\FXcursion-HW\HW\AltiumLL\SamacSys.PcbLib
+0
+
+80
+0
+True

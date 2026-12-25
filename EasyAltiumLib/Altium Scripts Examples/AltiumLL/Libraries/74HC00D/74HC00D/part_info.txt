@@ -1,0 +1,9 @@
+Manufacturer=Toshiba
+PartNumber=74HC00D
+PartCategory=Integrated Circuit
+PackageCategory=Small Outline Packages
+PinCount=14
+Version=1.1
+Released=2021-04-01 08:24:57
+Downloaded=2026-12-02 20:29:52
+3D=Y

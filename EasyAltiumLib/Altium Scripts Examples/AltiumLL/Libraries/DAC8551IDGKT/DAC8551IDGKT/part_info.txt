@@ -1,0 +1,9 @@
+Manufacturer=Texas Instruments
+PartNumber=DAC8551IDGKT
+PartCategory=Integrated Circuit
+PackageCategory=Other
+PinCount=8
+Version=3.1
+Released=2019-09-28 18:57:57
+Downloaded=2026-12-03 09:35:22
+3D=Y

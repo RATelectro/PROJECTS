@@ -111,11 +111,15 @@ Event lines:
 EVENT KEY type=PRESS index=6 row=1 col=1 layer=0 held_ms=0
 EVENT KEY type=HOLD index=6 row=1 col=1 layer=0 held_ms=500
 EVENT KEY type=RELEASE index=6 row=1 col=1 layer=0 held_ms=612
+EVENT HID type=PRESS usage=0x04 mods=0x00
+EVENT HID type=RELEASE usage=0x04 mods=0x00
+EVENT HID type=CLEAR usage=0x00 mods=0x00
 EVENT LAYER active=1 base=0
 EVENT BLE state=CONNECTED
 ```
 
 `HOLD` is emitted once per physical press when the configured threshold is reached. `RELEASE.held_ms` is the final duration.
+`EVENT HID` reports the resolved, latched HID action for non-menu key presses and releases. `usage` is the USB HID Keyboard/Keypad usage ID and `mods` is the modifier bitmask documented above. `type=CLEAR` releases every bridge key before the OLED menu takes over input. It is intended for host-side keyboard bridges such as `SerialKeyboardBridge`; layer and transparent actions are already resolved by the firmware.
 
 ## LED control
 
@@ -186,6 +190,9 @@ not part of preset or multikey configuration blobs.
 `BOOTMENU (ON|OFF)`, `BOOTTIME (ms, min 1000)`, `NAVBRIGHT (0..255)`,
 `OLEDBRIGHT (0..255)`, `MENUHOLD (ON|OFF)`,
 `NAVKEYS <up> <right> <left> <down> <enter>`.
+`USB HID` is reserved on the ESP32-C3 target: its fixed USB Serial/JTAG
+controller cannot enumerate as a custom HID device, so this setting does not
+enable native USB HID reports.
 `OLEDBRIGHT` updates the SSD1306 contrast immediately and saves it to NVS.
 `MENUHOLD` enables opening the menu in keyboard mode by holding all four
 corner keys for 0.8 s, and saves immediately to NVS.

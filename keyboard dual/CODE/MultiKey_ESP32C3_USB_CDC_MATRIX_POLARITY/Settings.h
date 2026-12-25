@@ -48,7 +48,7 @@ enum RolloverMode : uint8_t {
 };
 
 enum UsbMode : uint8_t {
-    USB_MODE_HID = 0, // USB presents a HID keyboard (TinyUSB, see MULTIKEY_ENABLE_USB_HID)
+    USB_MODE_HID = 0, // Reserved: ESP32-C3 native USB cannot enumerate as custom HID
     USB_MODE_CFG = 1  // USB is the config/flashing CDC port (default)
 };
 

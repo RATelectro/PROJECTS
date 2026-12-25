@@ -245,8 +245,6 @@ void MultiKey::checkMenuHoldCombo(uint32_t nowMs) {
     if (static_cast<uint32_t>(nowMs - _menuHoldSinceMs) < Config::MENU_HOLD_OPEN_MS) return;
     _menuHoldLatched = true;
     _menuHoldSinceMs = 0;
-    /* Release the chord on the host before the menu pauses HID reports. */
-    _hid.releaseAll();
     _menu.open(true);
 }
 
@@ -487,6 +485,9 @@ void MultiKey::handlePress(uint8_t index, uint32_t nowMs) {
     }
     if (_latched[index].type == ACTION_LAYER) applyLayerPress(index, _latched[index]);
     emitKeyEvent(KEY_EVENT_PRESS, index, nowMs);
+    if (_latched[index].type == ACTION_HID) {
+        _cli.emitHidEvent(_latched[index].usage, _latched[index].modifiers, true);
+    }
     /* Slaves forward resolved HID events to the master keyboard. */
     if (_globals.multikeyEnabled && _globals.multikeyId > 0 &&
         _latched[index].type == ACTION_HID) {
@@ -502,6 +503,9 @@ void MultiKey::handleRelease(uint8_t index, uint32_t nowMs) {
     }
     if (_latched[index].type == ACTION_LAYER) applyLayerRelease(index, _latched[index]);
     emitKeyEvent(KEY_EVENT_RELEASE, index, nowMs);
+    if (_latched[index].type == ACTION_HID) {
+        _cli.emitHidEvent(_latched[index].usage, _latched[index].modifiers, false);
+    }
     if (_globals.multikeyEnabled && _globals.multikeyId > 0 &&
         _latched[index].type == ACTION_HID) {
         _link.onKeyEvent(_latched[index].usage, _latched[index].modifiers, false);

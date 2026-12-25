@@ -190,6 +190,8 @@ void MenuApp::begin(MultiKey &keyboard) {
 void MenuApp::open(bool force) {
     if (_kbd == nullptr) return;
     if (_exited && !force) return; // main menu exited: only a reboot reopens it
+    _kbd->hid().releaseAll();
+    _kbd->cli().emitHidReleaseAll();
     _navRelocated = false;
     syncNavKeys();
     for (uint8_t n = 0; n < 5; ++n) _navDown[n] = false;

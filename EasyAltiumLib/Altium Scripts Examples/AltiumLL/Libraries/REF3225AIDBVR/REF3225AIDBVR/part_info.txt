@@ -1,0 +1,9 @@
+Manufacturer=Texas Instruments
+PartNumber=REF3225AIDBVR
+PartCategory=Integrated Circuit
+PackageCategory=SOT23 (6-Pin)
+PinCount=6
+Version=1.2
+Released=2021-10-08 06:07:41
+Downloaded=2026-12-03 10:38:14
+3D=Y

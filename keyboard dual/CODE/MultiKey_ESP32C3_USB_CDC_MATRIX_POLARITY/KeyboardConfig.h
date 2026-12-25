@@ -84,9 +84,9 @@ constexpr uint8_t MULTIKEY_MAX_SLAVES = 5;
 #endif
 
 /*
- * USB HID over the native USB port. Requires "USB Mode: OTG" (TinyUSB);
- * with the default Hardware CDC build the setting is stored but reports
- * still travel over BLE HID.
+ * Reserved for a target with native USB OTG. The ESP32-C3 USB Serial/JTAG
+ * controller cannot provide a custom HID descriptor, so USB_MODE_HID has no
+ * native USB effect on this target; keyboard reports travel over BLE HID.
  */
 #ifndef MULTIKEY_ENABLE_USB_HID
 #define MULTIKEY_ENABLE_USB_HID 1

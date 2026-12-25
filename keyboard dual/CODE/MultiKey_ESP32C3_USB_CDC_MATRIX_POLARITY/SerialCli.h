@@ -15,6 +15,8 @@ public:
     void processLine(const char *line);
 
     void emitKeyEvent(const KeyEvent &event);
+    void emitHidEvent(uint8_t usage, uint8_t modifiers, bool pressed);
+    void emitHidReleaseAll();
     void emitLayerEvent(uint8_t active, uint8_t base);
     void emitBleEvent(bool connected);
     bool eventsEnabled() const { return _events; }

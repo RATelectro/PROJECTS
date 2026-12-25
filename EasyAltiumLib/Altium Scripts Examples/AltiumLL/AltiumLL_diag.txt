@@ -1,0 +1,17 @@
+Token from file: (none)
+--- attempt 1 ---
+URL: https://ad.componentsearchengine.com/ga/model.php?partID=247080
+HTTP status: 200   transport error: 
+Bytes: 1610918   first bytes (hex): 0A 50 4B 03 04 14 00 00 00 08 00 0E 63 83 5D DE 
+ZIP header found at offset 2.
+Save FAILED: C:\Users\rorka\Downloads\LIB_1N4148W-E3-08.zip
+FSO write err 5: Invalid procedure call or argument  |  Stream err 3001: Arguments are of the wrong type, are out of acceptable range, or are in conflict with one another.
+
+--- attempt 2 ---
+URL: https://ad.componentsearchengine.com/ga/model.php?partID=247080
+HTTP status: 200   transport error: 
+Bytes: 1610919   first bytes (hex): 0A 50 4B 03 04 14 00 00 00 08 00 0F 63 83 5D DE 
+ZIP header found at offset 2.
+Save FAILED: C:\Users\rorka\Downloads\LIB_1N4148W-E3-08.zip
+FSO write err 5: Invalid procedure call or argument  |  Stream err 3001: Arguments are of the wrong type, are out of acceptable range, or are in conflict with one another.
+

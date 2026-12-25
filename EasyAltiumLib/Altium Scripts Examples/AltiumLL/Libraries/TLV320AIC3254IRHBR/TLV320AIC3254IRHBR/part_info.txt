@@ -1,0 +1,9 @@
+Manufacturer=Texas Instruments
+PartNumber=TLV320AIC3254IRHBR
+PartCategory=Integrated Circuit
+PackageCategory=Quad Flat No-Lead
+PinCount=33
+Version=1.2
+Released=2020-12-29 16:28:08
+Downloaded=2026-12-22 16:38:18
+3D=Y

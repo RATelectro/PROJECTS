@@ -43,9 +43,11 @@ src/games/Snake.cpp, LightsOut.cpp, Simon.cpp,  one game per file, each with a
 ## Arduino IDE settings
 
 - Board: ESP32C3 Dev Module; USB CDC On Boot: Enabled.
-- USB Mode: *Hardware CDC and JTAG* (default) — USB is the config/flashing port.
-  USB HID output additionally requires *OTG* mode (TinyUSB); the USB mode
-  setting is stored either way and shown in the configurator.
+- USB Mode: *Hardware CDC and JTAG* — USB is the config/flashing port. The
+  ESP32-C3 USB Serial/JTAG controller has fixed descriptors and cannot
+  enumerate as a custom USB HID keyboard. `USB HID` is therefore only a
+  reserved setting on this target; native HID requires an ESP32-S2/S3 port
+  or an external USB HID bridge.
 - Libraries: FastLED 3.9+, Arduino-ESP32 3.x (BLE stack).
 
 ## Compile-time options (KeyboardConfig.h / -D flags)
@@ -55,7 +57,8 @@ src/games/Snake.cpp, LightsOut.cpp, Simon.cpp,  one game per file, each with a
   with 6 slots** (see flash note below); drop to 1 if you ever need to shrink.
 - `GAME_SNAKE`, `GAME_LIGHTS_OUT`, `GAME_SIMON`, `GAME_PONG`,
   `GAME_REACTION`, `GAME_WHACK_A_MOLE` (1/0) — games included.
-- `MULTIKEY_ENABLE_USB_HID` (1) — TinyUSB USB HID (OTG builds).
+- `MULTIKEY_ENABLE_USB_HID` (1) — reserved; native USB HID is not available
+  on the ESP32-C3 target.
 - `MULTIKEY_USE_NKRO` — legacy define; rollover is now a runtime setting.
 
 ## OLED display

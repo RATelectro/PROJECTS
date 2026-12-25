@@ -1,0 +1,9 @@
+Manufacturer=XKB Connectivity
+PartNumber=XKTF-015-N
+PartCategory=Connector
+PackageCategory=Other
+PinCount=13
+Version=4.9
+Released=2025-01-02 07:21:43
+Downloaded=2026-12-03 21:39:33
+3D=Y
